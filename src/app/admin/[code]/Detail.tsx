@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { rupiah } from "@/lib/clientImage";
 import { ask, type AskOptions } from "@/lib/ask";
+import { celebrate } from "@/lib/celebrate";
 import { PdfPreview } from "@/components/PdfPreview";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -24,7 +25,7 @@ export function Detail({ code }: { code: string }) {
     setBusy(true); setErr("");
     const r = await fetch(`/api/admin/records/${code}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const j = await r.json();
-    if (!r.ok) setErr(j.error);
+    if (!r.ok) setErr(j.error); else if ((body as { action?: string }).action === "approve") celebrate("Disetujui");
     await load();
     setRev((n) => n + 1);
     setBusy(false);

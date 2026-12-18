@@ -2,6 +2,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Field } from "@/components/Field";
+import { refreshRows } from "@/lib/adminCache";
 
 export function Login() {
   const router = useRouter();
@@ -17,7 +18,7 @@ export function Login() {
           e.preventDefault();
           setBusy(true); setErr("");
           const r = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: pw }) });
-          if (r.ok) router.refresh();
+          if (r.ok) { void refreshRows().catch(() => {}); router.refresh(); } // start loading the list before the dashboard opens
           else { setErr((await r.json()).error ?? "Gagal login"); setBusy(false); }
         }}
       >

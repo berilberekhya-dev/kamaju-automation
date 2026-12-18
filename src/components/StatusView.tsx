@@ -1,7 +1,8 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import { discard, pending, send, type Entry } from "@/lib/outbox";
 
 interface View {
   code: string; type: "st" | "tum" | "deklarasi"; stCode?: string; status: string; nama: string; nrp: string; createdAt: string;
@@ -14,14 +15,50 @@ const LABEL: Record<string, [string, string]> = {
 export function StatusView({ type, code }: { type: "st" | "tum" | "deklarasi"; code: string }) {
   const [view, setView] = useState<View | null>(null);
   const [err, setErr] = useState("");
+  const [queued, setQueued] = useState<Entry | null>(null); // saved on this device, not yet confirmed by the server
+  const [saving, setSaving] = useState(false);
   const isNew = useSearchParams().get("new") === "1";
-  useEffect(() => {
+  const load = useCallback(() => {
     fetch(`/api/${type}/${encodeURIComponent(code)}`).then(async (r) => {
       const j = await r.json();
       if (!r.ok) setErr(j.error ?? "Tidak ditemukan"); else setView(j);
     }).catch(() => setErr("Gagal memuat"));
   }, [type, code]);
+  const save = useCallback(async () => {
+    setSaving(true);
+    const msg = await send(code);
+    setSaving(false);
+    if (!msg) { setQueued(null); load(); } else setQueued(pending(code));
+  }, [code, load]);
+  useEffect(() => {
+    const e = pending(code);
+    if (e) { setQueued(e); void save(); } else load();
+  }, [code, load, save]);
 
+  if (queued) {
+    const title = type === "st" ? "Surat Tugas" : type === "tum" ? "Tambahan Uang Muka (TUM)" : "Deklarasi";
+    return (
+      <>
+        <h1>{title}</h1>
+        <div className="card">
+          <div className="stack gap-1">
+            <div className="sub">Kode dokumen</div>
+            <div className="big">{code}</div>
+            <p>{queued.nama} · NRP {queued.nrp}</p>
+          </div>
+          {saving || !queued.error
+            ? <><span className="badge warn">Sedang disimpan…</span><p className="sub">Data aman di perangkat ini dan akan dikirim ulang otomatis bila gagal. Simpan kode di atas</p></>
+            : <>
+                <div className="notice bad" role="alert">Belum tersimpan di server: {queued.error}. Data Anda masih ada di perangkat ini</div>
+                <div className="row">
+                  {!queued.final && <button className="btn" onClick={save}>Coba lagi</button>}
+                  <button className="btn sec" onClick={() => { if (confirm("Hapus data yang belum terkirim ini?")) { discard(code); setQueued(null); setErr("Data dihapus"); } }}>Hapus data</button>
+                </div>
+              </>}
+        </div>
+      </>
+    );
+  }
   if (err) return <div className="card"><b>{err}</b><p><Link href="/status">Coba kode lain</Link></p></div>;
   if (!view) return <p className="sub">Memuat…</p>;
   const waiting = view.steps.find((s) => !s.done);

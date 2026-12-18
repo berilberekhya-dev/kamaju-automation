@@ -1,6 +1,23 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 
+// PDF bytes by URL, so a preview started early (row hover in the admin list) is ready when the page opens.
+const bytes = new Map<string, Promise<ArrayBuffer>>();
+export function prefetchPdf(src: string) {
+  let p = bytes.get(src);
+  if (!p) {
+    if (bytes.size >= 8) bytes.delete(bytes.keys().next().value!);
+    p = fetch(src, { cache: "no-store" }).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.arrayBuffer(); });
+    p.catch(() => bytes.delete(src));
+    bytes.set(src, p);
+  }
+  return p;
+}
+const loadPdfjs = () => import("pdfjs-dist").then((m) => {
+  m.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString();
+  return m;
+});
+
 /** Shows a PDF as page images that fill the available width (phones included),
  *  instead of the browser's built-in viewer, which on mobile shows a tiny page or nothing. */
 export function PdfPreview({ src, title = "Pratinjau PDF" }: { src: string; title?: string }) {
@@ -28,14 +45,12 @@ export function PdfPreview({ src, title = "Pratinjau PDF" }: { src: string; titl
     (async () => {
       setState("loading");
       try {
-        const pdfjs = await import("pdfjs-dist");
-        pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString();
-        const res = await fetch(src, { cache: "no-store" });
-        if (!res.ok) throw new Error(String(res.status));
-        const task = pdfjs.getDocument({ data: new Uint8Array(await res.arrayBuffer()) });
+        // library and file load side by side; pages appear one by one as they are drawn
+        const [pdfjs, buf] = await Promise.all([loadPdfjs(), prefetchPdf(src)]);
+        const task = pdfjs.getDocument({ data: new Uint8Array(buf.slice(0)) }); // a copy: pdf.js hands its data to a worker
         const doc = await task.promise;
-        const canvases: HTMLCanvasElement[] = [];
         const ratio = Math.min(window.devicePixelRatio || 1, 2.5);
+        el.replaceChildren();
         for (let i = 1; i <= doc.numPages; i++) {
           const page = await doc.getPage(i);
           const base = page.getViewport({ scale: 1 });
@@ -47,12 +62,10 @@ export function PdfPreview({ src, title = "Pratinjau PDF" }: { src: string; titl
           c.setAttribute("role", "img");
           await page.render({ canvas: c, viewport: vp }).promise;
           if (cancelled) return;
-          canvases.push(c);
+          el.append(c);
+          if (i === 1) setState("ok");
         }
         task.destroy();
-        if (cancelled) return;
-        el.replaceChildren(...canvases);
-        setState("ok");
       } catch {
         if (!cancelled) setState("error");
       }

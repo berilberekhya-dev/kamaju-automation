@@ -3,6 +3,7 @@ import { Barlow } from "next/font/google";
 import Link from "next/link";
 import { HeaderMenu } from "@/components/HeaderMenu";
 import { BackButton } from "@/components/BackButton";
+import { OutboxResume } from "@/components/OutboxResume";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -30,6 +31,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <BackButton />
           {children}
         </main>
+        <OutboxResume />
       </body>
     </html>
   );

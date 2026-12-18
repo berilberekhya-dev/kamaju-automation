@@ -3,8 +3,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { ask } from "@/lib/ask";
+import { prefetchPdf } from "@/components/PdfPreview";
+import { cachedRows, clearRows, refreshRows, type Row } from "@/lib/adminCache";
 
-interface Row { code: string; type: "st" | "tum" | "deklarasi"; status: string; nama: string; nrp: string; createdAt: string; next: string | null; done: number; total: number }
 type Tab = "todo" | "all" | "st" | "tum" | "deklarasi";
 const TABS: { key: Tab; label: string }[] = [
   { key: "todo", label: "Perlu tindakan" },
@@ -37,11 +38,16 @@ export function Dashboard() {
   const [tab, setTab] = useState<Tab>("all");
   const [q, setQ] = useState("");
   const [err, setErr] = useState("");
+  // stale-while-revalidate: show the remembered list at once, then refresh it (also on return to the tab, and every minute)
   useEffect(() => {
-    fetch("/api/admin/records").then(async (r) => {
-      const j = await r.json();
-      if (!r.ok) setErr(j.error); else setRows(j);
-    });
+    const c = cachedRows();
+    if (c) setRows(c);
+    const go = () => refreshRows().then((r) => { setRows(r); setErr(""); }).catch((e: Error) => { if (!cachedRows()) setErr(e.message); });
+    go();
+    const t = setInterval(go, 60_000);
+    const vis = () => { if (document.visibilityState === "visible") go(); };
+    document.addEventListener("visibilitychange", vis);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", vis); };
   }, []);
   const all = rows ?? [];
   const count = (t: Tab) => all.filter((r) => (t === "all" ? true : t === "todo" ? isTodo(r) : r.type === t)).length;
@@ -54,7 +60,7 @@ export function Dashboard() {
         <h1>Dokumen masuk</h1>
         <div className="row">
           <Link className="btn sec sm" href="/admin/signatures">Penanggung jawab</Link>
-          <button className="btn sec sm" onClick={async () => { if (!(await ask({ title: "Keluar dari admin?", message: "Anda perlu memasukkan password lagi untuk masuk", ok: "Keluar" }))) return; await fetch("/api/logout", { method: "POST" }); router.refresh(); }}>Keluar</button>
+          <button className="btn sec sm" onClick={async () => { if (!(await ask({ title: "Keluar dari admin?", message: "Anda perlu memasukkan password lagi untuk masuk", ok: "Keluar" }))) return; await fetch("/api/logout", { method: "POST" }); clearRows(); router.refresh(); }}>Keluar</button>
         </div>
       </div>
       {err && <div className="err">{err}</div>}
@@ -74,7 +80,7 @@ export function Dashboard() {
         {shown.map((r) => {
           const [label, tone] = pill(r);
           return (
-            <Link key={r.code} href={`/admin/${r.code}`} className="docrow">
+            <Link key={r.code} href={`/admin/${r.code}`} className="docrow" onPointerEnter={() => prefetchPdf(`/api/${r.type}/${r.code}/pdf?v=0`).catch(() => {})} onTouchStart={() => prefetchPdf(`/api/${r.type}/${r.code}/pdf?v=0`).catch(() => {})}>
               <div className="l1">
                 <span className="code">{r.code}</span>
                 <span className={`badge ${tone}`}>{label}</span>

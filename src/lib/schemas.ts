@@ -16,7 +16,11 @@ const estimasiShape = Object.fromEntries(ESTIMASI_ITEMS.map((i) => [i.key, z.num
 const rp = (n: number) => "Rp " + n.toLocaleString("id-ID");
 const estimasiTotal = (e: Record<string, number | undefined>) => Object.values(e).reduce<number>((a, b) => a + (b ?? 0), 0);
 
+/** Optional client-made code, so a retried submit is recognised instead of saved twice. */
+const clientCode = z.string().regex(/^(ST|TUM|DKL)-\d{6}-[A-HJ-NP-Z2-9]{5}$/).optional();
+
 const stFields = z.object({
+  code: clientCode,
   nrp: req("NRP", 20),
   nama: req("Nama"),
   golongan: txt(20).optional(),
@@ -67,6 +71,7 @@ export const lineInput = z.object({
 });
 
 export const deklarasiInput = z.object({
+  code: clientCode,
   stCode: req("Kode ST", 30),
   nrp: req("NRP", 20),
   nama: req("Nama"),

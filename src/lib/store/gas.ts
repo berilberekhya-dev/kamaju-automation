@@ -25,6 +25,7 @@ async function call<T>(action: string, payload: Record<string, unknown> = {}): P
   return json.data as T;
 }
 
+const small = new Map<string, StoredFile>();
 const b64 = (u: Uint8Array) => Buffer.from(u).toString("base64");
 
 export const gasStore: Store = {
@@ -52,8 +53,17 @@ export const gasStore: Store = {
     return call<string>("putFile", { name, mime, kind, base64: b64(bytes) });
   },
   async getFile(fileId): Promise<StoredFile | null> {
+    const hit = small.get(fileId);
+    if (hit) return hit;
     const f = await call<{ name: string; mime: string; base64: string } | null>("getFile", { fileId });
-    return f ? { name: f.name, mime: f.mime, bytes: new Uint8Array(Buffer.from(f.base64, "base64")) } : null;
+    if (!f) return null;
+    const out = { name: f.name, mime: f.mime, bytes: new Uint8Array(Buffer.from(f.base64, "base64")) };
+    // a file id never changes its content, so small images (signatures) are kept while this server instance lives
+    if (out.bytes.length < 300_000) {
+      if (small.size >= 60) small.delete(small.keys().next().value!);
+      small.set(fileId, out);
+    }
+    return out;
   },
   async getSetting(key) {
     return call<string | null>("getSetting", { key });

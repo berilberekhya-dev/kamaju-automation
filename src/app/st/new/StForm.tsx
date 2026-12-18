@@ -8,6 +8,8 @@ import { fmtShort, jumlahHari } from "@/lib/format";
 import { digits, rupiah } from "@/lib/clientImage";
 import { ask } from "@/lib/ask";
 import { useLeaveWarning } from "@/lib/useLeaveWarning";
+import { enqueue } from "@/lib/outbox";
+import { celebrate } from "@/lib/celebrate";
 
 type Errors = Record<string, string>;
 
@@ -117,21 +119,13 @@ export function StForm({ mode = "st" }: { mode?: "st" | "tum" }) {
       ok: "Kirim", cancel: "Periksa lagi",
     }))) return;
     setBusy(true);
-    try {
-      const estimasi: Record<string, number> = {};
-      for (const i of ESTIMASI_ITEMS) if (ticked[i.key]) estimasi[i.key] = digits(amount[i.key] ?? "");
-      const res = await fetch(isTum ? "/api/tum" : "/api/st", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...v, ...(isTum ? { stCode: loaded?.code } : {}), estimasi, signature: pad.current!.toDataUrl() }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? "Gagal menyimpan");
-      router.replace(`/${isTum ? "tum" : "st"}/${data.code}?new=1`);
-    } catch (err) {
-      setFatal(err instanceof Error ? err.message : "Gagal menyimpan");
-      setBusy(false);
-    }
+    const estimasi: Record<string, number> = {};
+    for (const i of ESTIMASI_ITEMS) if (ticked[i.key]) estimasi[i.key] = digits(amount[i.key] ?? "");
+    // optimistic: save in the background, go to the status page at once
+    const kind = isTum ? "tum" : "st";
+    const code = enqueue(kind, { ...v, ...(isTum ? { stCode: loaded?.code } : {}), estimasi, signature: pad.current!.toDataUrl() }, { nama: v.nama, nrp: v.nrp });
+    celebrate();
+    router.replace(`/${kind}/${code}?new=1`);
   }
 
   const E = (k: string) => errors[k];

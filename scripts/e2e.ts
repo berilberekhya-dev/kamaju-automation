@@ -32,6 +32,13 @@ async function main() {
   });
   const st = await r.json();
   ok(r.status === 201 && /^ST-/.test(st.code), "ST created " + st.code);
+  // a client-made code is kept, and sending the same submit again saves nothing twice
+  const mine = "ST-261218-ABCDE";
+  const body = { code: mine, nrp: "5", nama: "Retry Test", jabatan: "J", divisi: "D", department: "D", perusahaanTujuan: "P", keperluanDinas: "K", daerahTujuan: "T", tglBerangkat: "2026-12-08", tglKembali: "2026-12-09", estimasi: { upd: 1000000 }, signature: sigUrl };
+  r = await post("/api/st", body);
+  ok(r.status === 201 && (await r.json()).code === mine, "ST keeps the client code");
+  r = await post("/api/st", body);
+  ok(r.status === 201 && (await r.json()).code === mine, "same submit again returns the same ST");
   r = await api(`/api/st/${st.code}/pdf`);
   ok(r.status === 403, "ST pdf blocked before approval");
   r = await post("/api/st", {
@@ -138,7 +145,7 @@ async function main() {
   r = await post(`/api/admin/records/${d.code}`, { action: "approve", step: "edy" });
   ok(r.ok, "edy final");
   r = await api("/api/admin/records");
-  const list = await r.json(); ok(list.length === 3 && list.some((x: { type: string }) => x.type === "tum"), "dashboard lists ST, TUM and deklarasi");
+  const list = await r.json(); ok(list.length === 4 && list.some((x: { type: string }) => x.type === "tum"), "dashboard lists ST, TUM and deklarasi");
   r = await api(`/api/admin/records/${d.code}`);
   ok((await r.json()).data.uangMuka === 7000000, "deklarasi uang muka includes the TUM");
 

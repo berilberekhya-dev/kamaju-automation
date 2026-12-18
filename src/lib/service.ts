@@ -19,6 +19,15 @@ export function newCode(prefix: "ST" | "TUM" | "DKL"): string {
   return `${prefix}-${d}-${r}`;
 }
 
+/** The client picks its own code (so it can show it before the save finishes). Same code again
+ *  = the same submit retried: return what was saved instead of saving twice. */
+const codeFor = (prefix: "ST" | "TUM" | "DKL", c?: string) => (c?.startsWith(prefix + "-") ? c : newCode(prefix));
+async function savedBefore<T extends AnyRecord>(prefix: "ST" | "TUM" | "DKL", type: DocType, c?: string) {
+  if (!c?.startsWith(prefix + "-")) return null;
+  const r = await getStore().getRecord(c);
+  return r && r.type === type ? (r as T) : null;
+}
+
 export function dataUrlToBytes(url: string): Uint8Array {
   return new Uint8Array(Buffer.from(url.split(",")[1], "base64"));
 }
@@ -56,13 +65,15 @@ export function chainView(rec: AnyRecord, signers: Signers) {
 
 // ---- create ---------------------------------------------------------------------------
 export async function createSt(input: StInput): Promise<StRecord> {
+  const again = await savedBefore<StRecord>("ST", "st", input.code);
+  if (again) return again;
   const store = getStore();
-  const { signature, ...fields } = input;
+  const { signature, code, ...fields } = input;
   const estimasi: StRecord["data"]["estimasi"] = {};
   for (const [k, v] of Object.entries(fields.estimasi)) if (typeof v === "number" && v > 0) estimasi[k as keyof typeof estimasi] = v;
   const signatureFileId = await store.putFile("ttd-pelaksana.png", "image/png", dataUrlToBytes(signature));
   const rec: StRecord = {
-    code: newCode("ST"),
+    code: codeFor("ST", code),
     type: "st",
     status: "SUBMITTED",
     createdAt: nowIso(),
@@ -85,6 +96,8 @@ export const uangMukaOf = (st: StRecord, tums: TumRecord[]) =>
   totalEstimasi(st.data) + tums.filter((t) => t.status === "APPROVED").reduce((a, t) => a + totalEstimasi(t.data), 0);
 
 export async function createTum(input: TumInput): Promise<TumRecord> {
+  const again = await savedBefore<TumRecord>("TUM", "tum", input.code);
+  if (again) return again;
   const store = getStore();
   const st = (await store.getRecord(input.stCode.trim().toUpperCase())) as StRecord | null;
   if (!st || st.type !== "st") throw new HttpError(404, "Kode ST tidak ditemukan");
@@ -93,7 +106,7 @@ export async function createTum(input: TumInput): Promise<TumRecord> {
   if (deklarasi.some((d) => d.data.stCode === st.code && d.status !== "REJECTED")) {
     throw new HttpError(409, "Deklarasi untuk ST ini sudah dikirim, TUM tidak bisa ditambahkan lagi");
   }
-  const { signature, stCode: _c, ...fields } = input;
+  const { signature, stCode: _c, code, ...fields } = input;
   void _c;
   const estimasi: TumRecord["data"]["estimasi"] = {};
   for (const [k, v] of Object.entries(fields.estimasi)) if (typeof v === "number" && v > 0) estimasi[k as keyof typeof estimasi] = v;
@@ -105,7 +118,7 @@ export async function createTum(input: TumInput): Promise<TumRecord> {
   }
   const signatureFileId = await store.putFile("ttd-pelaksana.png", "image/png", dataUrlToBytes(signature));
   const rec: TumRecord = {
-    code: newCode("TUM"),
+    code: codeFor("TUM", code),
     type: "tum",
     status: "SUBMITTED",
     createdAt: nowIso(),
@@ -120,6 +133,8 @@ export async function createTum(input: TumInput): Promise<TumRecord> {
 }
 
 export async function createDeklarasi(input: DeklarasiInput): Promise<DeklarasiRecord> {
+  const again = await savedBefore<DeklarasiRecord>("DKL", "deklarasi", input.code);
+  if (again) return again;
   const store = getStore();
   const st = (await store.getRecord(input.stCode.trim().toUpperCase())) as StRecord | null;
   if (!st || st.type !== "st") throw new HttpError(404, "Kode ST tidak ditemukan");
@@ -128,10 +143,10 @@ export async function createDeklarasi(input: DeklarasiInput): Promise<DeklarasiR
   if (existing.some((d) => d.data.stCode === st.code && d.status !== "REJECTED")) {
     throw new HttpError(409, "Deklarasi untuk ST ini sudah pernah dikirim");
   }
-  const { signature, ...fields } = input;
+  const { signature, code, ...fields } = input;
   const signatureFileId = await store.putFile("ttd-pelaksana.png", "image/png", dataUrlToBytes(signature));
   const rec: DeklarasiRecord = {
-    code: newCode("DKL"),
+    code: codeFor("DKL", code),
     type: "deklarasi",
     status: "SUBMITTED",
     createdAt: nowIso(),
@@ -265,24 +280,26 @@ export async function buildPdf(rec: AnyRecord): Promise<Uint8Array> {
 async function renderPdf(rec: AnyRecord): Promise<Uint8Array> {
   const store = getStore();
   const signers = await getSigners();
-  const own = (await store.getFile(rec.signatureFileId))?.bytes;
   if (rec.type === "st" || rec.type === "tum") {
     const r = rec as StRecord | TumRecord;
+    // the images come from Drive: fetch them side by side
+    const [own, paraf, edy] = await Promise.all([store.getFile(rec.signatureFileId), stampImage(r, "spv", signers), stampImage(r, "edy", signers)]);
     return renderStPdf(
       r.data,
-      {
-        pelaksana: own,
-        paraf: await stampImage(r, "spv", signers),
-        edy: await stampImage(r, "edy", signers),
-      },
+      { pelaksana: own?.bytes, paraf, edy },
       { pemberiTugas: nameOf(r, "edy", signers), ...(r.type === "tum" ? { tumOf: (r as TumRecord).data.stCode } : {}) },
     );
   }
   const r = rec as DeklarasiRecord;
+  const [ownFile, maulyna, andi, edy, files] = await Promise.all([
+    store.getFile(rec.signatureFileId),
+    stampImage(r, "maulyna", signers), stampImage(r, "andi", signers), stampImage(r, "edy", signers),
+    Promise.all(r.data.attachments.map((a) => store.getFile(a.fileId))),
+  ]);
   const attachments: AttachmentFile[] = [];
-  for (const a of r.data.attachments) {
-    const f = await store.getFile(a.fileId);
-    if (!f) continue;
+  r.data.attachments.forEach((a, i) => {
+    const f = files[i];
+    if (!f) return;
     const line = a.line ? r.data.lines[a.line - 1] : undefined;
     attachments.push({
       name: a.name,
@@ -290,15 +307,10 @@ async function renderPdf(rec: AnyRecord): Promise<Uint8Array> {
       bytes: f.bytes,
       caption: line ? `Baris ${a.line}: ${line.keperluan}` : a.name,
     });
-  }
+  });
   return renderDeklarasiPdf(
     r.data,
-    {
-      pelaksana: own,
-      maulyna: await stampImage(r, "maulyna", signers),
-      andi: await stampImage(r, "andi", signers),
-      edy: await stampImage(r, "edy", signers),
-    },
+    { pelaksana: ownFile?.bytes, maulyna, andi, edy },
     {
       tanggalSurat: toJakartaDate(r.createdAt),
       attachments,

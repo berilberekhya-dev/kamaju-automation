@@ -6,6 +6,8 @@ import { KEPERLUAN_BIAYA } from "@/lib/types";
 import { SignaturePad, SignaturePadHandle } from "@/components/SignaturePad";
 import { ask } from "@/lib/ask";
 import { useLeaveWarning } from "@/lib/useLeaveWarning";
+import { enqueue } from "@/lib/outbox";
+import { celebrate } from "@/lib/celebrate";
 import { blobToBase64, compressToJpeg, digits, rupiah } from "@/lib/clientImage";
 
 interface Prefill {
@@ -149,24 +151,16 @@ export function DeklarasiForm() {
       ok: "Kirim", cancel: "Periksa lagi",
     }))) return;
     setBusy(true);
-    try {
-      const r = await fetch("/api/deklarasi", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          stCode: code, ...head, beban: st?.beban ?? "PERUSAHAAN",
-          destinations: dests,
-          lines: lines.map((l) => ({ ...l, total: digits(l.total) })),
-          attachments: atts.map((a) => ({ fileId: a.fileId, name: a.name, mime: a.mime, line: a.line ? Number(a.line) : undefined })),
-          signature: pad.current!.toDataUrl(),
-        }),
-      });
-      const j = await r.json();
-      if (!r.ok) throw new Error(j.error ?? "Gagal menyimpan");
-      router.replace(`/deklarasi/${j.code}?new=1`);
-    } catch (err) {
-      setFatal(err instanceof Error ? err.message : "Gagal menyimpan");
-      setBusy(false);
-    }
+    // optimistic: save in the background, go to the status page at once
+    const code2 = enqueue("deklarasi", {
+      stCode: code, ...head, beban: st?.beban ?? "PERUSAHAAN",
+      destinations: dests,
+      lines: lines.map((l) => ({ ...l, total: digits(l.total) })),
+      attachments: atts.map((a) => ({ fileId: a.fileId, name: a.name, mime: a.mime, line: a.line ? Number(a.line) : undefined })),
+      signature: pad.current!.toDataUrl(),
+    }, { nama: head.nama, nrp: head.nrp });
+    celebrate();
+    router.replace(`/deklarasi/${code2}?new=1`);
   }
 
   if (!st) {

@@ -178,3 +178,16 @@ input[type="range"] { width: 100%; }
 .pdfprev-pages { display: grid; gap: var(--sp-3); }
 .pdfprev-pages canvas { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 6px; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
 .pdfprev { gap: var(--sp-3); }
+
+/* success check pop-up */
+.celebrate { position: fixed; inset: 0; margin: auto; width: 150px; height: 150px; z-index: 100; pointer-events: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; background: #fff; border-radius: 20px; box-shadow: 0 10px 40px rgb(0 0 0 / .25); font-weight: 600; color: var(--ok); animation: cel-in 1.6s ease both; }
+.celebrate svg { width: 64px; height: 64px; fill: none; stroke: var(--ok); stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
+.celebrate circle { stroke-dasharray: 151; stroke-dashoffset: 151; animation: cel-draw .5s ease-out .1s forwards; }
+.celebrate path { stroke-dasharray: 40; stroke-dashoffset: 40; animation: cel-draw .35s ease-out .5s forwards; }
+@keyframes cel-draw { to { stroke-dashoffset: 0; } }
+@keyframes cel-in { 0% { opacity: 0; transform: scale(.7); } 15% { opacity: 1; transform: scale(1); } 80% { opacity: 1; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .celebrate { animation: cel-fade 1.6s ease both; }
+  .celebrate circle, .celebrate path { animation: none; stroke-dashoffset: 0; }
+  @keyframes cel-fade { 0%, 85% { opacity: 1; } 100% { opacity: 0; } }
+}
