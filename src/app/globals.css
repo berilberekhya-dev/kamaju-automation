@@ -80,6 +80,10 @@ table.t th, table.t td { text-align: left; padding: 8px 6px; border-bottom: 1px 
 .steps li { padding: 6px 0 6px 28px; position: relative; }
 .steps li::before { content: "○"; position: absolute; left: 4px; color: var(--muted); }
 .steps li.done::before { content: "✔"; color: var(--ok); }
+.steps li.proc::before { content: ""; width: 13px; height: 13px; top: 10px; border: 2px solid #cfd3d8; border-top-color: var(--brand); border-radius: 50%; animation: spin .8s linear infinite; }
+.spin { display: inline-block; width: 13px; height: 13px; vertical-align: -2px; border: 2px solid #cfd3d8; border-top-color: var(--brand); border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .steps li.proc::before, .spin { animation-duration: 2.5s; } }
 .notice { background: var(--tint); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: .92rem; }
 .notice.warn { border-color: #e2c48f; }
 .notice.bad { border-color: var(--bad); color: var(--bad); }
