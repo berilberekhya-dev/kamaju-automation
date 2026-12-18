@@ -43,10 +43,15 @@ Use one Google account that will own the data (a dedicated Kamaju Gmail is best;
 
 `setup` also installs a **daily cleanup** (around 02:00 in the script's time zone; see *Triggers* in the Apps Script editor). Run `setup` again after pasting a new `Code.gs`; it replaces the trigger, it doesn't add a second one.
 
-### 2. Vercel
-Get the code onto Vercel in one of two ways:
-- **GitHub (recommended, redeploys on every push):** create a private GitHub repo, then in this folder `git add -A && git commit -m "deploy" && git remote add origin <repo url> && git push -u origin master`. On vercel.com → **Add New → Project** → import the repo (framework Next.js is detected).
-- **Vercel CLI:** `npm i -g vercel`, then `vercel` in this folder (first time links the project) and `vercel --prod` to publish.
+### 2. Vercel (deployed by GitHub Actions)
+Vercel Hobby refuses Git-integration deploys of private repos when the commit author is not the account owner, so `.github/workflows/deploy.yml` deploys with the Vercel CLI instead: push to `main` = production, any other branch = preview.
+
+One-time setup, logged in to Vercel as the account that owns the site:
+1. On vercel.com create a project (**Add New → Project**; any placeholder import is fine, or run `npx vercel link` locally). Do **not** rely on its Git integration.
+2. Run `npx vercel link` in this folder; it writes `.vercel/project.json` with `orgId` and `projectId` (git-ignored).
+3. Create a token: vercel.com → Account Settings → Tokens.
+4. In the GitHub repo → Settings → Secrets and variables → Actions, add secrets `VERCEL_TOKEN`, `VERCEL_ORG_ID` (= orgId) and `VERCEL_PROJECT_ID` (= projectId).
+5. Push to `main`.
 
 `.env.local` and `.data/` are git-ignored and never uploaded. Set these Environment Variables (Project → Settings → Environment Variables, for Production), then redeploy:
 
