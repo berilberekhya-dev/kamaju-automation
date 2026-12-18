@@ -26,10 +26,29 @@ async function call<T>(action: string, payload: Record<string, unknown> = {}): P
 }
 
 const small = new Map<string, StoredFile>();
+
+// Every Apps Script call costs about 1.5-2 s, so reads are kept for a few seconds while this server
+// instance lives (and concurrent identical reads share one call). Our own writes update the cache;
+// code that is about to change a record reads with { fresh: true }.
+const TTL_RECORDS = 20_000, TTL_SETTINGS = 60_000;
+type Hit<T> = { at: number; p: Promise<T> };
+const recs = new Map<string, Hit<string | null>>();
+const lists = new Map<string, Hit<string[]>>();
+const settings = new Map<string, Hit<string | null>>();
+function cached<T>(m: Map<string, Hit<T>>, key: string, ttl: number, fresh: boolean | undefined, load: () => Promise<T>): Promise<T> {
+  const hit = m.get(key);
+  if (!fresh && hit && Date.now() - hit.at < ttl) return hit.p;
+  const p = load();
+  m.set(key, { at: Date.now(), p });
+  p.catch(() => { if (m.get(key)?.p === p) m.delete(key); });
+  return p;
+}
 const b64 = (u: Uint8Array) => Buffer.from(u).toString("base64");
 
 export const gasStore: Store = {
   async putRecord(rec) {
+    lists.clear();
+    recs.delete(rec.code);
     await call("putRecord", {
       code: rec.code,
       type: rec.type,
@@ -40,13 +59,15 @@ export const gasStore: Store = {
       nrp: rec.data.nrp,
       json: JSON.stringify(rec),
     });
+    recs.set(rec.code, { at: Date.now(), p: Promise.resolve(JSON.stringify(rec)) });
+    lists.clear();
   },
-  async getRecord(code) {
-    const r = await call<string | null>("getRecord", { code });
-    return r ? (JSON.parse(r) as AnyRecord) : null;
+  async getRecord(code, opts) {
+    const r = await cached(recs, code, TTL_RECORDS, opts?.fresh, () => call<string | null>("getRecord", { code }));
+    return r ? (JSON.parse(r) as AnyRecord) : null; // parsed per caller: callers change what they get
   },
-  async listRecords(type) {
-    const rows = await call<string[]>("listRecords", { type: type ?? null });
+  async listRecords(type, opts) {
+    const rows = await cached(lists, type ?? "all", TTL_RECORDS, opts?.fresh, () => call<string[]>("listRecords", { type: type ?? null }));
     return rows.map((j) => JSON.parse(j) as AnyRecord);
   },
   async putFile(name, mime, bytes, kind = "upload") {
@@ -66,9 +87,11 @@ export const gasStore: Store = {
     return out;
   },
   async getSetting(key) {
-    return call<string | null>("getSetting", { key });
+    return cached(settings, key, TTL_SETTINGS, false, () => call<string | null>("getSetting", { key }));
   },
   async putSetting(key, value) {
+    settings.delete(key);
     await call("putSetting", { key, value });
+    settings.set(key, { at: Date.now(), p: Promise.resolve(value) });
   },
 };

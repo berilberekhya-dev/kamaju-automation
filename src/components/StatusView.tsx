@@ -3,6 +3,8 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { discard, pending, send, type Entry } from "@/lib/outbox";
+import { cachedView, fetchView } from "@/lib/viewCache";
+import { StatusSkeleton } from "./Skeleton";
 
 interface View {
   code: string; type: "st" | "tum" | "deklarasi"; stCode?: string; status: string; nama: string; nrp: string; createdAt: string;
@@ -18,17 +20,19 @@ export function StatusView({ type, code }: { type: "st" | "tum" | "deklarasi"; c
   const [queued, setQueued] = useState<Entry | null>(null); // saved on this device, not yet confirmed by the server
   const [saving, setSaving] = useState(false);
   const isNew = useSearchParams().get("new") === "1";
+  // show what this device saw last time at once, then refresh (stale-while-revalidate)
   const load = useCallback(() => {
-    fetch(`/api/${type}/${encodeURIComponent(code)}`).then(async (r) => {
-      const j = await r.json();
-      if (!r.ok) setErr(j.error ?? "Tidak ditemukan"); else setView(j);
-    }).catch(() => setErr("Gagal memuat"));
+    const c = cachedView(code);
+    if (c) setView(c);
+    fetchView(type, code).then(({ ok, json }) => {
+      if (ok) { setView(json); setErr(""); } else if (!c) setErr(json.error ?? "Tidak ditemukan");
+    }).catch(() => { if (!c) setErr("Gagal memuat"); });
   }, [type, code]);
   const save = useCallback(async () => {
     setSaving(true);
     const msg = await send(code);
     setSaving(false);
-    if (!msg) { setQueued(null); load(); } else setQueued(pending(code));
+    if (!msg) { setQueued(null); const c = cachedView(code); if (c) setView(c); else load(); } else setQueued(pending(code));
   }, [code, load]);
   useEffect(() => {
     const e = pending(code);
@@ -60,7 +64,7 @@ export function StatusView({ type, code }: { type: "st" | "tum" | "deklarasi"; c
     );
   }
   if (err) return <div className="card"><b>{err}</b><p><Link href="/status">Coba kode lain</Link></p></div>;
-  if (!view) return <p className="sub">Memuat…</p>;
+  if (!view) return <StatusSkeleton />;
   const waiting = view.steps.find((s) => !s.done);
   const [text, tone] = LABEL[view.status] ?? [waiting ? `Menunggu: ${waiting.label}` : view.status, "warn"];
   const title = type === "st" ? "Surat Tugas" : type === "tum" ? "Tambahan Uang Muka (TUM)" : "Deklarasi";

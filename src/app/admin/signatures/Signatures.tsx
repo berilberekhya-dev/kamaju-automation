@@ -6,6 +6,7 @@ import type { SignerRole } from "@/lib/types";
 import { ask } from "@/lib/ask";
 import { signatureFromFile } from "@/lib/clientImage";
 import { SignaturePad, SignaturePadHandle } from "@/components/SignaturePad";
+import { SignersSkeleton } from "@/components/Skeleton";
 import { PdfPreview } from "@/components/PdfPreview";
 
 interface Row {
@@ -37,7 +38,7 @@ export function Signatures() {
         orang baru dipakai untuk persetujuan berikutnya
       </p>
       {msg && <div className="notice" role="status">{msg}</div>}
-      {!rows && <p className="sub">Memuat…</p>}
+      {!rows && <SignersSkeleton />}
       {rows?.map((r) => (
         <div className="card" key={r.role}>
           <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>

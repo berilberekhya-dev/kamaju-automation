@@ -9,6 +9,8 @@ import { digits, rupiah } from "@/lib/clientImage";
 import { ask } from "@/lib/ask";
 import { useLeaveWarning } from "@/lib/useLeaveWarning";
 import { enqueue } from "@/lib/outbox";
+import { cachedView, fetchView } from "@/lib/viewCache";
+import { FormSkeleton } from "@/components/Skeleton";
 import { celebrate } from "@/lib/celebrate";
 
 type Errors = Record<string, string>;
@@ -51,25 +53,46 @@ export function StForm({ mode = "st" }: { mode?: "st" | "tum" }) {
   const over = total > limit;
   const what = isTum ? "Tambahan Uang Muka" : "estimasi";
 
+  /** What a looked-up ST means for a TUM: an error text, a block notice, or the data to fill in. */
+  function judge(c: string, ok: boolean, j: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
+    if (!ok) return { err: j.error ?? "Kode ST tidak ditemukan" };
+    if (!j.tum) return { err: "Surat Tugas ini belum disetujui penuh, TUM belum bisa dibuat" };
+    if (j.tum.existing) return { block: { text: `TUM untuk ${c} sudah pernah dikirim. TUM hanya bisa diajukan satu kali per Surat Tugas`, tum: j.tum.existing } };
+    if (j.tum.deklarasiSent) return { block: { text: `Deklarasi untuk ${c} sudah dikirim, TUM tidak bisa dibuat lagi` } };
+    return { fill: j.tum };
+  }
+  function fill(c: string, t: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
+    setV({ ...EMPTY, ...Object.fromEntries(Object.keys(EMPTY).map((k) => [k, t.fields[k] ?? ""])) });
+    setStCode(c);
+    setLoaded({ code: c, limit: t.limit });
+    setErrors({});
+  }
   async function lookup(e?: React.FormEvent) {
     e?.preventDefault();
     const c = stCode.trim().toUpperCase();
     if (!c) return setLookupErr("Masukkan kode ST");
     setLookupErr("");
     setBlocked(null);
+    // the status page already fetched this ST: open the form from that at once, then double-check in the background
+    const seen = cachedView(c);
+    if (seen?.tum) {
+      const first = judge(c, true, seen);
+      if (first.fill) {
+        fill(c, first.fill);
+        fetchView("st", c).then(({ ok, json }) => {
+          const now = judge(c, ok, json);
+          if (!now.fill) { setLoaded(null); setBlocked(now.block ?? null); setLookupErr(now.err ?? ""); }
+        }).catch(() => {});
+        return;
+      }
+    }
     setLooking(true);
     try {
-      const r = await fetch(`/api/st/${encodeURIComponent(c)}`);
-      const j = await r.json();
-      if (!r.ok) return setLookupErr(j.error ?? "Kode ST tidak ditemukan");
-      if (!j.tum) return setLookupErr("Surat Tugas ini belum disetujui penuh, TUM belum bisa dibuat");
-      if (j.tum.existing) return setBlocked({ text: `TUM untuk ${c} sudah pernah dikirim. TUM hanya bisa diajukan satu kali per Surat Tugas`, tum: j.tum.existing });
-      if (j.tum.deklarasiSent) return setBlocked({ text: `Deklarasi untuk ${c} sudah dikirim, TUM tidak bisa dibuat lagi` });
-      const f = j.tum.fields;
-      setV({ ...EMPTY, ...Object.fromEntries(Object.keys(EMPTY).map((k) => [k, f[k] ?? ""])) });
-      setStCode(c);
-      setLoaded({ code: c, limit: j.tum.limit });
-      setErrors({});
+      const { ok, json } = await fetchView("st", c);
+      const r = judge(c, ok, json);
+      if (r.err) return setLookupErr(r.err);
+      if (r.block) return setBlocked(r.block);
+      fill(c, r.fill);
     } catch {
       setLookupErr("Gagal memuat data ST");
     } finally {
@@ -149,8 +172,9 @@ export function StForm({ mode = "st" }: { mode?: "st" | "tum" }) {
               {blocked.text}{blocked.tum && <> Cek statusnya: <a href={`/tum/${blocked.tum}`}>{blocked.tum}</a></>}
             </div>
           )}
-          <button className="btn" disabled={looking}>{looking ? "Memuat…" : "Ambil data ST"}</button>
+          <button className="btn" disabled={looking} aria-busy={looking}>Ambil data ST</button>
         </form>
+        {looking && <FormSkeleton />}
       </div>
     );
   }

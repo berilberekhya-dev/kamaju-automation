@@ -1,3 +1,5 @@
+import { saveView } from "./viewCache";
+
 export type Kind = "st" | "tum" | "deklarasi";
 export interface Entry { code: string; kind: Kind; payload: Record<string, unknown>; nama: string; nrp: string; error?: string; final?: boolean }
 
@@ -41,7 +43,12 @@ export function send(code: string): Promise<string | null> {
       if (i) await new Promise((r) => setTimeout(r, 1500 * i));
       try {
         const res = await fetch(`/api/${e.kind}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...e.payload, code }) });
-        if (res.ok) { discard(code); return null; }
+        if (res.ok) {
+          const j = await res.json().catch(() => ({}));
+          if (j.view) saveView(code, j.view); // the status page opens from this, no second wait
+          discard(code);
+          return null;
+        }
         const j = await res.json().catch(() => ({}));
         msg = j.error ?? msg;
         if (res.status < 500) { write({ ...e, error: msg, final: true }); return msg; } // the server said no: retrying won't help

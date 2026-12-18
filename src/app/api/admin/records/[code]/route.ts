@@ -10,11 +10,10 @@ export const runtime = "nodejs";
 export async function GET(_req: Request, ctx: { params: Promise<{ code: string }> }) {
   try {
     await requireAdmin();
-    const rec = await getStore().getRecord(normCode((await ctx.params).code));
+    const [rec, signers] = await Promise.all([getStore().getRecord(normCode((await ctx.params).code), { fresh: true }), getSigners()]);
     if (!rec) throw new HttpError(404, "Dokumen tidak ditemukan");
     const { signatureFileId: _s, ...rest } = rec;
     void _s;
-    const signers = await getSigners();
     const next = nextStep(rec);
     return NextResponse.json({
       ...rest,

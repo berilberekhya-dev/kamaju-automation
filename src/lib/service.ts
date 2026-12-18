@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { after } from "next/server";
 import { todayJakarta } from "./format";
 import { getStore } from "./store";
 import {
@@ -24,8 +25,13 @@ export function newCode(prefix: "ST" | "TUM" | "DKL"): string {
 const codeFor = (prefix: "ST" | "TUM" | "DKL", c?: string) => (c?.startsWith(prefix + "-") ? c : newCode(prefix));
 async function savedBefore<T extends AnyRecord>(prefix: "ST" | "TUM" | "DKL", type: DocType, c?: string) {
   if (!c?.startsWith(prefix + "-")) return null;
-  const r = await getStore().getRecord(c);
+  const r = await getStore().getRecord(c, { fresh: true });
   return r && r.type === type ? (r as T) : null;
+}
+
+/** Run after the answer is sent (outside a request, e.g. in scripts, run it now). */
+async function defer(fn: () => Promise<unknown>) {
+  try { after(fn); } catch { await fn(); }
 }
 
 export function dataUrlToBytes(url: string): Uint8Array {
@@ -87,8 +93,8 @@ export async function createSt(input: StInput): Promise<StRecord> {
 }
 
 /** All TUMs filed against one ST (any status). */
-export async function tumsOf(stCode: string): Promise<TumRecord[]> {
-  const all = (await getStore().listRecords("tum")) as TumRecord[];
+export async function tumsOf(stCode: string, fresh = false): Promise<TumRecord[]> {
+  const all = (await getStore().listRecords("tum", { fresh })) as TumRecord[];
   return all.filter((t) => t.data.stCode === stCode);
 }
 /** Uang muka the employee actually received: the ST estimate plus every fully approved TUM. */
@@ -102,7 +108,7 @@ export async function createTum(input: TumInput): Promise<TumRecord> {
   const st = (await store.getRecord(input.stCode.trim().toUpperCase())) as StRecord | null;
   if (!st || st.type !== "st") throw new HttpError(404, "Kode ST tidak ditemukan");
   if (st.status !== "APPROVED") throw new HttpError(409, "Surat Tugas ini belum disetujui, TUM belum bisa dibuat");
-  const deklarasi = (await store.listRecords("deklarasi")) as DeklarasiRecord[];
+  const deklarasi = (await store.listRecords("deklarasi", { fresh: true })) as DeklarasiRecord[];
   if (deklarasi.some((d) => d.data.stCode === st.code && d.status !== "REJECTED")) {
     throw new HttpError(409, "Deklarasi untuk ST ini sudah dikirim, TUM tidak bisa ditambahkan lagi");
   }
@@ -111,7 +117,7 @@ export async function createTum(input: TumInput): Promise<TumRecord> {
   const estimasi: TumRecord["data"]["estimasi"] = {};
   for (const [k, v] of Object.entries(fields.estimasi)) if (typeof v === "number" && v > 0) estimasi[k as keyof typeof estimasi] = v;
   // one TUM per ST (a rejected one may be sent again)
-  const open = (await tumsOf(st.code)).find((t) => t.status !== "REJECTED");
+  const open = (await tumsOf(st.code, true)).find((t) => t.status !== "REJECTED");
   if (open) throw new HttpError(409, `TUM untuk ST ini sudah pernah dikirim (${open.code}). TUM hanya bisa diajukan satu kali.`);
   if (totalEstimasi({ estimasi }) > TUM_LIMIT) {
     throw new HttpError(422, `Total TUM maksimal Rp ${TUM_LIMIT.toLocaleString("id-ID")}`);
@@ -139,7 +145,7 @@ export async function createDeklarasi(input: DeklarasiInput): Promise<DeklarasiR
   const st = (await store.getRecord(input.stCode.trim().toUpperCase())) as StRecord | null;
   if (!st || st.type !== "st") throw new HttpError(404, "Kode ST tidak ditemukan");
   if (st.status !== "APPROVED") throw new HttpError(409, "Surat Tugas ini belum disetujui, deklarasi belum bisa dibuat");
-  const existing = (await store.listRecords("deklarasi")) as DeklarasiRecord[];
+  const existing = (await store.listRecords("deklarasi", { fresh: true })) as DeklarasiRecord[];
   if (existing.some((d) => d.data.stCode === st.code && d.status !== "REJECTED")) {
     throw new HttpError(409, "Deklarasi untuk ST ini sudah pernah dikirim");
   }
@@ -173,12 +179,11 @@ export class HttpError extends Error {
 // ---- approve / reject / undo ------------------------------------------------------------
 export async function approve(code: string, step: string): Promise<AnyRecord> {
   const store = getStore();
-  const rec = await store.getRecord(code);
+  const [rec, signers] = await Promise.all([store.getRecord(code, { fresh: true }), getSigners()]);
   if (!rec) throw new HttpError(404, "Dokumen tidak ditemukan");
   if (rec.status === "REJECTED") throw new HttpError(409, "Dokumen ini ditolak");
   const next = nextStep(rec);
   if (!next) throw new HttpError(409, "Semua persetujuan sudah selesai");
-  const signers = await getSigners();
   if (next.step !== step) throw new HttpError(409, `Urutan salah. Langkah berikutnya: ${stepLabel(rec, next, signers)}`);
   const person = signers[next.role];
   const fileId = fileIdOf(person, next.kind);
@@ -190,12 +195,13 @@ export async function approve(code: string, step: string): Promise<AnyRecord> {
   (rec as { status: string }).status = next.status;
   rec.updatedAt = nowIso();
   await store.putRecord(rec);
-  if (rec.status === "APPROVED") await saveFinalPdf(rec);
+  // the saved final PDF is made after the answer is sent: the admin does not wait for it
+  if (rec.status === "APPROVED") await defer(() => saveFinalPdf(rec));
   return rec;
 }
 export async function undoLast(code: string): Promise<AnyRecord> {
   const store = getStore();
-  const rec = await store.getRecord(code);
+  const rec = await store.getRecord(code, { fresh: true });
   if (!rec) throw new HttpError(404, "Dokumen tidak ditemukan");
   const chain = CHAINS[rec.type];
   const done = chain.filter((s) => rec.approvals[s.step]);
@@ -212,14 +218,14 @@ export async function undoLast(code: string): Promise<AnyRecord> {
 }
 export async function reject(code: string, note: string): Promise<AnyRecord> {
   const store = getStore();
-  const rec = await store.getRecord(code);
+  const rec = await store.getRecord(code, { fresh: true });
   if (!rec) throw new HttpError(404, "Dokumen tidak ditemukan");
   if (rec.status === "APPROVED") throw new HttpError(409, "Dokumen sudah disetujui penuh");
   (rec as { status: string }).status = "REJECTED";
   rec.rejectNote = note.slice(0, 300);
   rec.updatedAt = nowIso();
   await store.putRecord(rec);
-  await saveFinalPdf(rec);
+  await defer(() => saveFinalPdf(rec));
   return rec;
 }
 
@@ -236,7 +242,7 @@ export async function saveFinalPdf(rec: AnyRecord): Promise<Uint8Array | null> {
     const store = getStore();
     const id = await store.putFile(`${rec.code}.pdf`, "application/pdf", bytes, "final");
     // re-read so a parallel change is not overwritten
-    const cur = (await store.getRecord(rec.code)) ?? rec;
+    const cur = (await store.getRecord(rec.code, { fresh: true })) ?? rec;
     if (cur.status !== rec.status) return bytes;
     cur.finalPdfFileId = id;
     await store.putRecord(cur);
@@ -323,14 +329,15 @@ function toJakartaDate(iso: string): string {
 }
 
 /** What the public status page may see: no signature ids, no file ids. */
-export async function publicView(rec: AnyRecord) {
-  const signers = await getSigners();
+export async function publicView(rec: AnyRecord, known?: Signers) {
+  const signers = known ?? (await getSigners());
   return {
     code: rec.code,
     type: rec.type,
     status: rec.status,
     nama: rec.data.nama,
     nrp: rec.data.nrp,
+    stCode: (rec.data as { stCode?: string }).stCode,
     createdAt: rec.createdAt,
     approvals: Object.fromEntries(Object.entries(rec.approvals).map(([k, v]) => [k, { at: v.at }])),
     steps: chainView(rec, signers).map((s) => ({ step: s.step, label: s.label, done: !!s.at })),

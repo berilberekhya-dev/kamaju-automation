@@ -10,8 +10,10 @@ export async function GET(req: Request) {
   try {
     await requireAdmin();
     const type = new URL(req.url).searchParams.get("type");
-    const recs = await getStore().listRecords(type === "st" || type === "tum" || type === "deklarasi" ? type : undefined);
-    const signers = await getSigners();
+    const [recs, signers] = await Promise.all([
+      getStore().listRecords(type === "st" || type === "tum" || type === "deklarasi" ? type : undefined, { fresh: true }),
+      getSigners(),
+    ]);
     recs.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     return NextResponse.json(
       recs.map((r) => ({

@@ -3,8 +3,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { ask } from "@/lib/ask";
+import { DocListSkeleton } from "@/components/Skeleton";
 import { prefetchPdf } from "@/components/PdfPreview";
-import { cachedRows, clearRows, refreshRows, type Row } from "@/lib/adminCache";
+import { cachedRows, clearRows, fetchRec, refreshRows, type Row } from "@/lib/adminCache";
 
 type Tab = "todo" | "all" | "st" | "tum" | "deklarasi";
 const TABS: { key: Tab; label: string }[] = [
@@ -31,6 +32,9 @@ function pill(r: Row): [string, string] {
   if (r.status === "REJECTED") return ["Ditolak", "bad"];
   return [`Proses ${r.done}/${r.total}`, "warn"];
 }
+
+/** The detail page and its PDF preview start loading when a row is touched. */
+const warm = (r: Row) => { fetchRec(r.code).catch(() => {}); prefetchPdf(`/api/${r.type}/${r.code}/pdf?v=0`).catch(() => {}); };
 
 export function Dashboard() {
   const router = useRouter();
@@ -75,12 +79,12 @@ export function Dashboard() {
       <input type="text" className="dash-search" placeholder="Cari kode, nama, atau NRP" value={q} onChange={(e) => setQ(e.target.value)} />
 
       <div className="card doclist">
-        {!rows && !err && <p className="sub empty">Memuat…</p>}
+        {!rows && !err && <DocListSkeleton />}
         {rows && shown.length === 0 && <p className="sub empty">{tab === "todo" && !needle ? "Tidak ada yang perlu ditindak" : "Tidak ada dokumen"}</p>}
         {shown.map((r) => {
           const [label, tone] = pill(r);
           return (
-            <Link key={r.code} href={`/admin/${r.code}`} className="docrow" onPointerEnter={() => prefetchPdf(`/api/${r.type}/${r.code}/pdf?v=0`).catch(() => {})} onTouchStart={() => prefetchPdf(`/api/${r.type}/${r.code}/pdf?v=0`).catch(() => {})}>
+            <Link key={r.code} href={`/admin/${r.code}`} className="docrow" onPointerEnter={() => warm(r)} onTouchStart={() => warm(r)}>
               <div className="l1">
                 <span className="code">{r.code}</span>
                 <span className={`badge ${tone}`}>{label}</span>

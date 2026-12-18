@@ -1,0 +1,6 @@
+TTD*
+.data
+.env*
+node_modules
+.next
+out-samples

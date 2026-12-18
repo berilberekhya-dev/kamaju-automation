@@ -13,8 +13,9 @@ export interface StoredFile {
  *  - local.ts : JSON files in ./.data (development / demo without Google) */
 export interface Store {
   putRecord(rec: AnyRecord): Promise<void>;
-  getRecord(code: string): Promise<AnyRecord | null>;
-  listRecords(type?: DocType): Promise<AnyRecord[]>;
+  /** `fresh` skips the short read cache: use it before changing a record or checking for duplicates. */
+  getRecord(code: string, opts?: { fresh?: boolean }): Promise<AnyRecord | null>;
+  listRecords(type?: DocType, opts?: { fresh?: boolean }): Promise<AnyRecord[]>;
   /** kind decides the Drive subfolder: "upload" (submitter signature, receipts: deleted
    *  30 days after submission), "final" (saved final PDFs) and "signer" (approver images). */
   putFile(name: string, mime: string, bytes: Uint8Array, kind?: FileKind): Promise<string>;

@@ -191,3 +191,10 @@ input[type="range"] { width: 100%; }
   .celebrate circle, .celebrate path { animation: none; stroke-dashoffset: 0; }
   @keyframes cel-fade { 0%, 85% { opacity: 1; } 100% { opacity: 0; } }
 }
+
+/* skeleton loaders */
+.sk { display: block; background: linear-gradient(90deg, #e5e7eb 25%, #f3f4f6 50%, #e5e7eb 75%); background-size: 200% 100%; animation: sk-shine 1.3s linear infinite; }
+.l1 .sk, .l3 .sk { display: inline-block; }
+.pdf-sk { background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 5% 6%; margin-top: 10px; overflow: hidden; }
+@keyframes sk-shine { to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .sk { animation: none; } }

@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Field } from "@/components/Field";
 import { KEPERLUAN_BIAYA } from "@/lib/types";
@@ -7,6 +7,8 @@ import { SignaturePad, SignaturePadHandle } from "@/components/SignaturePad";
 import { ask } from "@/lib/ask";
 import { useLeaveWarning } from "@/lib/useLeaveWarning";
 import { enqueue } from "@/lib/outbox";
+import { cachedView, fetchView } from "@/lib/viewCache";
+import { FormSkeleton } from "@/components/Skeleton";
 import { celebrate } from "@/lib/celebrate";
 import { blobToBase64, compressToJpeg, digits, rupiah } from "@/lib/clientImage";
 
@@ -35,23 +37,47 @@ export function DeklarasiForm() {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [fatal, setFatal] = useState("");
   const [busy, setBusy] = useState(false);
+  const [looking, setLooking] = useState(false);
   const [upErrs, setUpErrs] = useState<string[]>([]);
   const [touched, setTouched] = useState(false);
   useLeaveWarning(touched && !busy);
 
-  async function loadSt(e?: React.FormEvent) {
-    e?.preventDefault();
-    setLoadErr("");
-    const c = code.trim().toUpperCase();
-    const r = await fetch(`/api/st/${encodeURIComponent(c)}`);
-    const j = await r.json();
-    if (!r.ok) return setLoadErr(j.error ?? "Kode ST tidak ditemukan");
-    if (!j.prefill) return setLoadErr("Surat Tugas ini belum disetujui penuh, Deklarasi belum bisa dibuat");
-    const p: Prefill = j.prefill;
+  // opened from an ST status page (?st=ST-...): pull the data straight away
+  useEffect(() => {
+    if (code) void loadSt();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  function applySt(c: string, p: Prefill) {
     setSt(p);
     setCode(c);
     setHead({ nrp: p.nrp, nama: p.nama, divisi: p.divisi, department: p.department, statusJob: p.statusJob, sr: p.serialNumber, keperluan: p.keperluanDinas });
     setDests([{ nama: p.daerahTujuan, mulai: p.tglBerangkat, selesai: p.tglKembali }]);
+  }
+  async function loadSt(e?: React.FormEvent) {
+    e?.preventDefault();
+    setLoadErr("");
+    const c = code.trim().toUpperCase();
+    // the status page already fetched this ST: open the form from that at once, then double-check in the background
+    const seen = cachedView(c);
+    if (seen?.prefill) {
+      applySt(c, seen.prefill);
+      fetchView("st", c).then(({ ok, json }) => {
+        if (!ok || !json.prefill) { setSt(null); setLoadErr(json.error ?? "Surat Tugas ini belum disetujui penuh, Deklarasi belum bisa dibuat"); }
+      }).catch(() => {});
+      return;
+    }
+    setLooking(true);
+    try {
+      const { ok, json: j } = await fetchView("st", c);
+      if (!ok) return setLoadErr(j.error ?? "Kode ST tidak ditemukan");
+      if (!j.prefill) return setLoadErr("Surat Tugas ini belum disetujui penuh, Deklarasi belum bisa dibuat");
+      applySt(c, j.prefill);
+    } catch {
+      setLoadErr("Gagal memuat data ST");
+    } finally {
+      setLooking(false);
+    }
   }
 
   const total = lines.reduce((a, l) => a + digits(l.total), 0);
@@ -173,8 +199,9 @@ export function DeklarasiForm() {
           <Field label="Kode ST" req error={loadErr}>
             <input type="text" value={code} onChange={(e) => setCode(e.target.value)} placeholder="ST-261216-AB12C" autoFocus />
           </Field>
-          <div><button className="btn">Lanjut</button></div>
+          <div><button className="btn" disabled={looking} aria-busy={looking}>Lanjut</button></div>
         </form>
+        {looking && <FormSkeleton />}
       </div>
     );
   }

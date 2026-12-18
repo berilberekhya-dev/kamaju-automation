@@ -124,7 +124,7 @@ export async function renderStPdf(data: StData, sig: StSignatures = {}, opts: St
 
   // Names under the signature areas (TextBox 5 / TextBox 6)
   const n1 = { x: px(4, 970312), y: py(18, 36741), w: 1730858 / EMU, h: 264560 / EMU };
-  const n2 = { x: px(8, 117021), y: py(18, 9773), w: 1063368 / EMU, h: 264560 / EMU };
+  const n2 = { x: px(8, 117021), y: py(18, 36741), w: 1063368 / EMU, h: 264560 / EMU };
   drawTextS(page, lay, fonts.sans, `(${d.nama.toUpperCase()})`, n1.x, n1.y, n1.w, n1.h, 11, "center");
   drawTextS(page, lay, fonts.sans, `(${(opts.pemberiTugas || DEFAULT_SIGNERS.head.name).toUpperCase()})`, n2.x, n2.y, n2.w, n2.h, 11, "center");
 

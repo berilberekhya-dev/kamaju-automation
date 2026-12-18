@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { PdfSkeleton } from "./Skeleton";
 
 // PDF bytes by URL, so a preview started early (row hover in the admin list) is ready when the page opens.
 const bytes = new Map<string, Promise<ArrayBuffer>>();
@@ -44,13 +45,13 @@ export function PdfPreview({ src, title = "Pratinjau PDF" }: { src: string; titl
     const el = box.current!;
     (async () => {
       setState("loading");
+      el.replaceChildren();
       try {
         // library and file load side by side; pages appear one by one as they are drawn
         const [pdfjs, buf] = await Promise.all([loadPdfjs(), prefetchPdf(src)]);
         const task = pdfjs.getDocument({ data: new Uint8Array(buf.slice(0)) }); // a copy: pdf.js hands its data to a worker
         const doc = await task.promise;
         const ratio = Math.min(window.devicePixelRatio || 1, 2.5);
-        el.replaceChildren();
         for (let i = 1; i <= doc.numPages; i++) {
           const page = await doc.getPage(i);
           const base = page.getViewport({ scale: 1 });
@@ -75,7 +76,7 @@ export function PdfPreview({ src, title = "Pratinjau PDF" }: { src: string; titl
 
   return (
     <div className="pdfprev">
-      {state === "loading" && <p className="sub">Memuat pratinjau…</p>}
+      {state === "loading" && <PdfSkeleton />}
       {state === "error" && <p className="sub">Pratinjau tidak bisa ditampilkan. <a href={src} target="_blank" rel="noreferrer">Buka PDF</a></p>}
       <div ref={box} className="pdfprev-pages" hidden={state === "error"} />
     </div>

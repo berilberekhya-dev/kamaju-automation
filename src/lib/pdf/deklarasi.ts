@@ -59,7 +59,10 @@ export async function renderDeklarasiPdf(
   doc.setTitle(`Deklarasi - ${data.nama}`);
   doc.setProducer("Kamaju Deklarasi");
   const fonts = await embedFonts(doc);
-  const sh = new Sheet(template as unknown as Template);
+  const tpl = structuredClone(template) as unknown as Template;
+  // the workbook has a right border on Q32:Q35 that cuts through the "Jumlah Uang Muka ..." labels; drop it
+  for (const a of ["Q32", "Q33", "Q35"]) delete tpl.cells[a]?.b?.r;
+  const sh = new Sheet(tpl);
   const d = data;
 
   // ---- more than 9 expense lines: insert extra rows below the 9th, cloned from a middle row
@@ -136,7 +139,6 @@ export async function renderDeklarasiPdf(
   if (total > d.uangMuka) sh.setO("AB34", fmtNumber(total - d.uangMuka), { accounting: true, bold: true });
   else if (total < d.uangMuka) sh.setO("AB35", fmtNumber(d.uangMuka - total), { accounting: true, bold: true });
   sh.setO("AA36", `${d.tempat} , ${fmtDmy(opts.tanggalSurat)}`);
-  sh.setO("AA41", d.nama, { align: "center" });
   // approvers' names (the workbook has them typed in; they follow the admin's settings)
   const nm = opts.names ?? {};
   sh.setO("C35", (nm.maulyna || DEFAULT_SIGNERS.checker.name).toUpperCase());
@@ -177,7 +179,10 @@ export async function renderDeklarasiPdf(
     drawBracketPair(page, lay, px(c1, o1), py(r1, ro1), px(c2, o2) - px(c1, o1), py(r1, ro2) - py(r1, ro1));
   br(2, 28575, 34, 0, 7, 0, 142875);
   br(1, 104775, 40, 0, 7, 0, 152400);
-  drawBracketPair(page, lay, px(25, 154782), py(39, 202407), px(31, 416720) - px(25, 154782), py(40, 178595) - py(39, 202407));
+  const sub = { x: px(25, 154782), y: py(39, 202407), w: px(31, 416720) - px(25, 154782), h: py(40, 178595) - py(39, 202407) };
+  drawBracketPair(page, lay, sub.x, sub.y, sub.w, sub.h);
+  // submitter's name: centred between the brackets, same size as the other names (shrinks only if too long)
+  drawTextS(page, lay, fonts.sans, d.nama.toUpperCase(), sub.x + 6, sub.y, sub.w - 12, sub.h, 12, "center");
   drawBracketPair(page, lay, px(11, 1171575), py(39, 204788), px(17, 266700) - px(11, 1171575), py(40, 157163) - py(39, 204788));
   br(10, 28575, 34, 9525, 12, 180975, 123825);
   // underline of the date line
