@@ -1,31 +1,84 @@
 "use client";
-import { useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Field } from "@/components/Field";
 import { SignaturePad, SignaturePadHandle } from "@/components/SignaturePad";
-import { ESTIMASI_ITEMS, EstimasiKey } from "@/lib/types";
-import { jumlahHari } from "@/lib/format";
+import { ESTIMASI_ITEMS, EstimasiKey, ST_LIMIT, TUM_LIMIT } from "@/lib/types";
+import { fmtShort, jumlahHari } from "@/lib/format";
 import { digits, rupiah } from "@/lib/clientImage";
+import { ask } from "@/lib/ask";
+import { useLeaveWarning } from "@/lib/useLeaveWarning";
 
 type Errors = Record<string, string>;
 
-export function StForm() {
+const EMPTY = {
+  nrp: "", nama: "", golongan: "", jabatan: "", divisi: "", department: "",
+  perusahaanTujuan: "", keperluanDinas: "", serialNumber: "", daerahTujuan: "",
+  tglBerangkat: "", tglKembali: "", statusJobKeterangan: "",
+};
+
+/** The ST form. With mode "tum" it is the TUM (Tambahan Uang Muka) form: the same fields,
+ *  pulled from an approved ST by its code; the amounts are the extra money asked for. */
+export function StForm({ mode = "st" }: { mode?: "st" | "tum" }) {
+  const isTum = mode === "tum";
   const router = useRouter();
+  const params = useSearchParams();
   const pad = useRef<SignaturePadHandle>(null);
-  const [v, setV] = useState({
-    nrp: "", nama: "", golongan: "", jabatan: "", divisi: "", department: "",
-    perusahaanTujuan: "", keperluanDinas: "", serialNumber: "", daerahTujuan: "",
-    tglBerangkat: "", tglKembali: "", statusJobKeterangan: "",
-  });
+  const [v, setV] = useState(EMPTY);
+  const [stCode, setStCode] = useState((params.get("st") ?? "").toUpperCase());
+  const [loaded, setLoaded] = useState<{ code: string; limit: number } | null>(null);
+  const [blocked, setBlocked] = useState<{ text: string; tum?: string } | null>(null);
+  const [lookupErr, setLookupErr] = useState("");
+  const [looking, setLooking] = useState(false);
   const [ticked, setTicked] = useState<Partial<Record<EstimasiKey, boolean>>>({});
   const [amount, setAmount] = useState<Partial<Record<EstimasiKey, string>>>({});
   const [errors, setErrors] = useState<Errors>({});
   const [busy, setBusy] = useState(false);
+  const [touched, setTouched] = useState(false);
+  useLeaveWarning(touched && !busy);
   const [fatal, setFatal] = useState("");
 
   const set = (k: keyof typeof v) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setV((p) => ({ ...p, [k]: e.target.value }));
   const hari = v.tglBerangkat && v.tglKembali && v.tglKembali >= v.tglBerangkat ? `${jumlahHari(v.tglBerangkat, v.tglKembali)} Hari` : "";
+  const dateWarning = !v.tglBerangkat || !v.tglKembali ? ""
+    : v.tglKembali < v.tglBerangkat ? "Tanggal kembali lebih awal dari tanggal berangkat"
+    : jumlahHari(v.tglBerangkat, v.tglKembali) > 60 ? `Perjalanan ini ${hari}, lebih dari 60 hari. Pastikan tanggalnya benar` : "";
   const total = ESTIMASI_ITEMS.reduce((a, it) => a + (ticked[it.key] ? digits(amount[it.key] ?? "") : 0), 0);
+  // ST: at most Rp 5.000.000. TUM (one per ST): at most Rp 3.000.000.
+  const limit = isTum ? loaded?.limit ?? TUM_LIMIT : ST_LIMIT;
+  const over = total > limit;
+  const what = isTum ? "Tambahan Uang Muka" : "estimasi";
+
+  async function lookup(e?: React.FormEvent) {
+    e?.preventDefault();
+    const c = stCode.trim().toUpperCase();
+    if (!c) return setLookupErr("Masukkan kode ST");
+    setLookupErr("");
+    setBlocked(null);
+    setLooking(true);
+    try {
+      const r = await fetch(`/api/st/${encodeURIComponent(c)}`);
+      const j = await r.json();
+      if (!r.ok) return setLookupErr(j.error ?? "Kode ST tidak ditemukan");
+      if (!j.tum) return setLookupErr("Surat Tugas ini belum disetujui penuh, TUM belum bisa dibuat");
+      if (j.tum.existing) return setBlocked({ text: `TUM untuk ${c} sudah pernah dikirim. TUM hanya bisa diajukan satu kali per Surat Tugas`, tum: j.tum.existing });
+      if (j.tum.deklarasiSent) return setBlocked({ text: `Deklarasi untuk ${c} sudah dikirim, TUM tidak bisa dibuat lagi` });
+      const f = j.tum.fields;
+      setV({ ...EMPTY, ...Object.fromEntries(Object.keys(EMPTY).map((k) => [k, f[k] ?? ""])) });
+      setStCode(c);
+      setLoaded({ code: c, limit: j.tum.limit });
+      setErrors({});
+    } catch {
+      setLookupErr("Gagal memuat data ST");
+    } finally {
+      setLooking(false);
+    }
+  }
+  // opened from an ST status page (?st=ST-...): pull the data straight away
+  useEffect(() => {
+    if (isTum && stCode) lookup();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   function validate(): Errors {
     const e: Errors = {};
@@ -39,8 +92,13 @@ export function StForm() {
     const anyTick = ESTIMASI_ITEMS.some((i) => ticked[i.key]);
     if (!anyTick) e.estimasi = "Centang minimal satu rincian estimasi";
     for (const i of ESTIMASI_ITEMS) if (ticked[i.key] && digits(amount[i.key] ?? "") < 1) e[`amt_${i.key}`] = "Isi nominal";
+    if (anyTick && over) e.over = limitMsg(); // shown live under the total
     if (pad.current?.isEmpty()) e.signature = "Tanda tangan wajib diisi";
     return e;
+  }
+
+  function limitMsg() {
+    return `Total ${isTum ? "tambahan uang muka" : "estimasi"} maksimal ${rupiah(limit)}. Kurangi nominalnya`;
   }
 
   async function submit(ev: React.FormEvent) {
@@ -49,21 +107,27 @@ export function StForm() {
     const e = validate();
     setErrors(e);
     if (Object.keys(e).length) {
-      document.querySelector("[data-first-error]")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      // after React has painted the messages
+      requestAnimationFrame(() => document.querySelector(".err")?.scrollIntoView({ block: "center" }));
       return;
     }
+    if (!(await ask({
+      title: isTum ? "Kirim Tambahan Uang Muka?" : "Kirim Surat Tugas?",
+      message: `${isTum ? `Untuk ST: ${loaded?.code}\n` : ""}Nama: ${v.nama}\nNRP: ${v.nrp}\nTanggal: ${fmtShort(v.tglBerangkat)} s/d ${fmtShort(v.tglKembali)} (${hari})\nTotal ${what}: ${rupiah(total)}\n\nSetelah dikirim, data tidak bisa diubah.`,
+      ok: "Kirim", cancel: "Periksa lagi",
+    }))) return;
     setBusy(true);
     try {
       const estimasi: Record<string, number> = {};
       for (const i of ESTIMASI_ITEMS) if (ticked[i.key]) estimasi[i.key] = digits(amount[i.key] ?? "");
-      const res = await fetch("/api/st", {
+      const res = await fetch(isTum ? "/api/tum" : "/api/st", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...v, estimasi, signature: pad.current!.toDataUrl() }),
+        body: JSON.stringify({ ...v, ...(isTum ? { stCode: loaded?.code } : {}), estimasi, signature: pad.current!.toDataUrl() }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Gagal menyimpan");
-      router.push(`/st/${data.code}?new=1`);
+      router.replace(`/${isTum ? "tum" : "st"}/${data.code}?new=1`);
     } catch (err) {
       setFatal(err instanceof Error ? err.message : "Gagal menyimpan");
       setBusy(false);
@@ -71,23 +135,50 @@ export function StForm() {
   }
 
   const E = (k: string) => errors[k];
-  const firstErr = Object.keys(errors)[0];
   const inp = (k: keyof typeof v, extra: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
-    <input type="text" value={v[k]} onChange={set(k)} {...extra} {...(firstErr === k ? { "data-first-error": true } : {})} />
+    <input type="text" value={v[k]} onChange={set(k)} {...extra} />
   );
 
+  if (isTum && !loaded) {
+    return (
+      <div className="sheet">
+        <h1>Form Tambahan Uang Muka (TUM)</h1>
+        <p className="sub">Uang muka tambahan jika uang muka ST tidak cukup. Masukkan kode ST yang sudah disetujui</p>
+        <form className="card" onSubmit={lookup} noValidate>
+          <h2>Kode Surat Tugas</h2>
+          <Field label="Kode ST" req error={lookupErr}>
+            <input type="text" value={stCode} onChange={(e) => setStCode(e.target.value)} placeholder="ST-261216-AB12C" autoFocus autoCapitalize="characters" />
+          </Field>
+          <p className="sub">Hanya bisa diajukan satu kali per ST</p>
+          {blocked && (
+            <div className="notice warn" role="status">
+              {blocked.text}{blocked.tum && <> Cek statusnya: <a href={`/tum/${blocked.tum}`}>{blocked.tum}</a></>}
+            </div>
+          )}
+          <button className="btn" disabled={looking}>{looking ? "Memuat…" : "Ambil data ST"}</button>
+        </form>
+      </div>
+    );
+  }
+
   return (
-    <form onSubmit={submit} noValidate>
-      <h1>Form Permintaan Surat Tugas</h1>
-      <p className="sub">Kolom bertanda <span style={{ color: "var(--bad)" }}>*</span> wajib diisi.</p>
+    <form className="sheet" onSubmit={submit} onChange={() => setTouched(true)} noValidate>
+      <h1>{isTum ? "Form Tambahan Uang Muka (TUM)" : "Form Permintaan Surat Tugas"}</h1>
+      <p className="sub">Kolom bertanda <span style={{ color: "var(--bad)" }}>*</span> wajib diisi</p>
+      {isTum && loaded && (
+        <div className="notice" role="status">
+          Data diambil dari Surat Tugas <b>{loaded.code}</b>. Periksa dan ubah bila perlu, lalu isi nominal tambahan uang mukanya.
+          {" "}TUM hanya bisa diajukan satu kali
+        </div>
+      )}
 
       <div className="card">
         <h2>Data karyawan</h2>
-        <div className="grid">
-          <Field label="NRP" req error={E("nrp")}>{inp("nrp", { inputMode: "numeric" })}</Field>
-          <Field label="Nama" req error={E("nama")}>{inp("nama", { autoComplete: "name" })}</Field>
+        <div className="grid four">
+          <Field label="NRP" req error={E("nrp")}>{inp("nrp", { inputMode: "numeric", readOnly: isTum })}</Field>
+          <Field label="Nama" req wide error={E("nama")}>{inp("nama", { autoComplete: "name", readOnly: isTum })}</Field>
           <Field label="Golongan">{inp("golongan")}</Field>
-          <Field label="Jabatan" req error={E("jabatan")}>{inp("jabatan")}</Field>
+          <Field label="Jabatan" req wide error={E("jabatan")}>{inp("jabatan")}</Field>
           <Field label="Divisi" req error={E("divisi")}>{inp("divisi")}</Field>
           <Field label="Department" req error={E("department")}>{inp("department")}</Field>
         </div>
@@ -98,63 +189,71 @@ export function StForm() {
         <div className="grid">
           <Field label="Perusahaan tujuan" req error={E("perusahaanTujuan")}>{inp("perusahaanTujuan")}</Field>
           <Field label="Keperluan dinas" req error={E("keperluanDinas")}>{inp("keperluanDinas")}</Field>
-          <Field label="Beban"><input type="text" value="PERUSAHAAN" readOnly /></Field>
-          <Field label="Serial number / SR">{inp("serialNumber")}</Field>
           <Field label="Daerah / negara tujuan" req error={E("daerahTujuan")}>{inp("daerahTujuan")}</Field>
-          <span />
+          <Field label="Serial number / SR">{inp("serialNumber")}</Field>
+        </div>
+        <div className="grid three">
           <Field label="Tanggal berangkat" req error={E("tglBerangkat")}>
-            <input type="date" value={v.tglBerangkat} onChange={set("tglBerangkat")} {...(firstErr === "tglBerangkat" ? { "data-first-error": true } : {})} />
+            <input type="date" value={v.tglBerangkat} onChange={set("tglBerangkat")} />
           </Field>
           <Field label="Tanggal kembali" req error={E("tglKembali")}>
-            <input type="date" value={v.tglKembali} min={v.tglBerangkat || undefined} onChange={set("tglKembali")} {...(firstErr === "tglKembali" ? { "data-first-error": true } : {})} />
+            <input type="date" value={v.tglKembali} min={v.tglBerangkat || undefined} onChange={set("tglKembali")} />
           </Field>
           <Field label="Jumlah hari"><input type="text" value={hari} readOnly placeholder="Otomatis" /></Field>
-          <Field label="Status job pekerjaan"><input type="text" value="FIELD" readOnly /></Field>
+          <Field label="Beban"><input type="text" value="PERUSAHAAN" readOnly /></Field>
+          <Field label="Status job"><input type="text" value="FIELD" readOnly /></Field>
         </div>
-        <div style={{ marginTop: 12 }}>
-          <Field label="Penjelasan tujuan (opsional, tampil di kotak di samping Status Job)">
-            <textarea rows={2} value={v.statusJobKeterangan} onChange={set("statusJobKeterangan")} maxLength={200} />
-          </Field>
-        </div>
+        {dateWarning && <div className="notice warn" role="status">{dateWarning}</div>}
+        <Field label="Penjelasan tujuan (opsional, tampil di kotak di samping Status Job)">
+          <textarea rows={2} value={v.statusJobKeterangan} onChange={set("statusJobKeterangan")} maxLength={200} />
+        </Field>
       </div>
 
-      <div className="card" {...(firstErr === "estimasi" ? { "data-first-error": true } : {})}>
-        <h2>Rincian estimasi perjalanan dinas</h2>
-        <p className="sub">Centang yang dibutuhkan (minimal satu), lalu isi nominalnya.</p>
-        {E("estimasi") && <div className="err" style={{ marginBottom: 6 }}>{E("estimasi")}</div>}
+      <div className="card">
+        <h2>{isTum ? "Rincian tambahan uang muka" : "Rincian estimasi perjalanan dinas"}</h2>
+        <p className="sub">Centang yang dibutuhkan (minimal satu), lalu isi nominalnya</p>
+        {E("estimasi") && <div className="err">{E("estimasi")}</div>}
+        <div className="chks">
         {ESTIMASI_ITEMS.map((it) => (
           <div className="chk" key={it.key}>
-            <input
-              type="checkbox" id={`c_${it.key}`} checked={!!ticked[it.key]}
-              onChange={(e) => setTicked((p) => ({ ...p, [it.key]: e.target.checked }))}
-            />
-            <label htmlFor={`c_${it.key}`}>{it.label}</label>
-            <div className="amt">
+            <label>
+              <input
+                type="checkbox" checked={!!ticked[it.key]}
+                onChange={(e) => setTicked((p) => ({ ...p, [it.key]: e.target.checked }))}
+              />
+              {it.label}
+            </label>
+            <div className={E(`amt_${it.key}`) ? "amt invalid" : "amt"}>
               {ticked[it.key] && (
                 <>
-                  <input
-                    type="text" inputMode="numeric" placeholder="Nominal (Rp)" aria-label={`Nominal ${it.label}`}
-                    value={amount[it.key] ? digits(amount[it.key]!).toLocaleString("id-ID") : ""}
-                    onChange={(e) => setAmount((p) => ({ ...p, [it.key]: e.target.value }))}
-                  />
+                  <div className="rp">
+                    <span>Rp</span>
+                    <input
+                      type="text" inputMode="numeric" placeholder="0" aria-label={`Nominal ${it.label}`} autoFocus
+                      value={amount[it.key] ? digits(amount[it.key]!).toLocaleString("id-ID") : ""}
+                      onChange={(e) => setAmount((p) => ({ ...p, [it.key]: e.target.value }))}
+                    />
+                  </div>
                   {E(`amt_${it.key}`) && <div className="err">{E(`amt_${it.key}`)}</div>}
                 </>
               )}
             </div>
           </div>
         ))}
-        <div className="total"><span>TOTAL ESTIMASI</span><span>{rupiah(total)}</span></div>
+        </div>
+        <div className="total" style={over ? { color: "var(--bad)" } : undefined}><span>Total {isTum ? "tambahan uang muka" : "estimasi"}</span><span>{rupiah(total)}</span></div>
+        {over && <div className="err" role="alert">{limitMsg()}</div>}
       </div>
 
-      <div className="card" {...(firstErr === "signature" ? { "data-first-error": true } : {})}>
+      <div className="card">
         <h2>Tanda tangan pelaksana tugas</h2>
         <p className="sub">Nama di bawah tanda tangan akan terisi otomatis: <b>{v.nama ? `(${v.nama.toUpperCase()})` : "(nama Anda)"}</b></p>
-        <SignaturePad ref={pad} />
+        <SignaturePad ref={pad} onChange={() => setTouched(true)} />
         {E("signature") && <div className="err">{E("signature")}</div>}
       </div>
 
-      {fatal && <div className="notice" style={{ borderColor: "var(--bad)", marginBottom: 12 }}>{fatal}</div>}
-      <button className="btn" disabled={busy}>{busy ? "Mengirim…" : "Kirim Surat Tugas"}</button>
+      {fatal && <div className="notice bad" role="alert">{fatal}</div>}
+      <button className="btn" disabled={busy}>{busy ? "Mengirim…" : isTum ? "Kirim Tambahan Uang Muka" : "Kirim Surat Tugas"}</button>
     </form>
   );
 }

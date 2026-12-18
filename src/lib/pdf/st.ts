@@ -4,7 +4,7 @@ import {
   Sheet, Template, embedFonts, drawBox, drawTextS, Layout,
 } from "./grid";
 import { EMU, SigImages, loadLogo, embedImage, drawImageIn } from "./common";
-import { ESTIMASI_ITEMS, PEMBERI_TUGAS, StData } from "../types";
+import { DEFAULT_SIGNERS, ESTIMASI_ITEMS, StData } from "../types";
 import { fmtShort, fmtNumber, jumlahHari } from "../format";
 
 export type StSignatures = {
@@ -20,13 +20,24 @@ const A4_LANDSCAPE: [number, number] = [841.89, 595.28];
 const PARAF_PLACEMENT = "inside" as "inside" | "outside";
 const PARAF_ROOM = PARAF_PLACEMENT === "outside" ? 54 : 0;
 
+const RP = ": Rp.";
+
 export function totalEstimasi(d: Pick<StData, "estimasi">): number {
   return Object.values(d.estimasi).reduce<number>((a, b) => a + (b ?? 0), 0);
 }
 
-export async function renderStPdf(data: StData, sig: StSignatures = {}): Promise<Uint8Array> {
+export interface StPdfOptions {
+  /** Set for a TUM (Tambahan Uang Muka): the code of the ST it adds to. Drawn as the workbook's
+   *  "Form ST (3)": the ST sheet titled "(TUM)" with "TAMBAHAN UANG MUKA" beside Status Job. */
+  tumOf?: string;
+  /** Name printed under the Pemberi Tugas box (the Dept Head who signs / will sign). */
+  pemberiTugas?: string;
+}
+
+export async function renderStPdf(data: StData, sig: StSignatures = {}, opts: StPdfOptions = {}): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
-  doc.setTitle(`Form Permintaan Surat Tugas - ${data.nama}`);
+  const tum = !!opts.tumOf;
+  doc.setTitle(`${tum ? "Form Permintaan Tambahan Uang Muka" : "Form Permintaan Surat Tugas"} - ${data.nama}`);
   doc.setProducer("Kamaju ST");
   const page = doc.addPage(A4_LANDSCAPE);
   const fonts = await embedFonts(doc);
@@ -41,6 +52,9 @@ export async function renderStPdf(data: StData, sig: StSignatures = {}): Promise
 
   // ---- data cells
   const d = data;
+  if (tum) {
+    sh.set("B5", "FORM PERMINTAAN SURAT TUGAS (TUM)");
+  }
   sh.set("B8", d.nrp);
   sh.set("C8", d.nama.toUpperCase());
   sh.set("E8", (d.golongan ?? "").toUpperCase());
@@ -55,8 +69,19 @@ export async function renderStPdf(data: StData, sig: StSignatures = {}): Promise
   sh.set("H12", fmtShort(d.tglKembali));
   sh.set("J12", `${jumlahHari(d.tglBerangkat, d.tglKembali)} HARI`);
   sh.set("B14", "FIELD", { align: "center", valign: "center" });
-  // The empty space right of STATUS JOB PEKERJAAN is one free text box.
-  if (d.statusJobKeterangan?.trim()) {
+  const inRows13to14 = (m: number[]) => m[1] >= 13 && m[3] <= 14;
+  if (tum) {
+    // Form ST (3): D13:G14 is one box reading TAMBAHAN UANG MUKA; the free text goes in H13:J14
+    sh.merges = sh.merges.filter((m) => !(inRows13to14(m) && m[0] >= 4 && m[2] <= 7));
+    sh.merges.push([4, 13, 7, 14]);
+    sh.set("D13", "TAMBAHAN UANG MUKA", { align: "center", valign: "center", bold: true });
+    if (d.statusJobKeterangan?.trim()) {
+      sh.merges = sh.merges.filter((m) => !(inRows13to14(m) && m[0] >= 8 && m[2] <= 10));
+      sh.merges.push([8, 13, 10, 14]);
+      sh.set("H13", d.statusJobKeterangan.trim(), { align: "left", valign: "center", wrap: true, bold: false });
+    }
+  } else if (d.statusJobKeterangan?.trim()) {
+    // The empty space right of STATUS JOB PEKERJAAN is one free text box.
     sh.merges = sh.merges.filter((m) => !(m[1] >= 13 && m[3] <= 14 && m[0] >= 4 && m[2] <= 10 && m[0] > 3));
     sh.merges.push([4, 13, 10, 14]);
     sh.set("D13", d.statusJobKeterangan.trim(), { align: "left", valign: "center", wrap: true, bold: false });
@@ -66,10 +91,14 @@ export async function renderStPdf(data: StData, sig: StSignatures = {}): Promise
   ESTIMASI_ITEMS.forEach((it, i) => {
     const amount = d.estimasi[it.key];
     if (amount !== undefined && amount !== null) {
-      sh.set(`D${16 + i}`, fmtNumber(amount), { accounting: true });
-    }
+      sh.set(`D${16 + i}`, fmtNumber(amount), { accounting: true, currency: RP });
+    } else sh.set(`D${16 + i}`, RP);
+    // The workbook has no line left of the amount on rows 23..27; give every row the same one.
+    const cell = sh.cells.get(`${16 + i},4`);
+    if (cell) cell.b = { ...cell.b, l: ["thin", "#000000"] };
   });
-  sh.set("D28", fmtNumber(totalEstimasi(d)), { accounting: true });
+  sh.set("D28", fmtNumber(totalEstimasi(d)), { accounting: true, currency: RP });
+  sh.set("D31", RP);
   // D29/D30 (Total Estimasi diluar Tiket by GAD) and D31 (Uang Muka Yang Diizinkan) stay empty.
 
   sh.render(page, fonts, lay);
@@ -97,7 +126,7 @@ export async function renderStPdf(data: StData, sig: StSignatures = {}): Promise
   const n1 = { x: px(4, 970312), y: py(18, 36741), w: 1730858 / EMU, h: 264560 / EMU };
   const n2 = { x: px(8, 117021), y: py(18, 9773), w: 1063368 / EMU, h: 264560 / EMU };
   drawTextS(page, lay, fonts.sans, `(${d.nama.toUpperCase()})`, n1.x, n1.y, n1.w, n1.h, 11, "center");
-  drawTextS(page, lay, fonts.sans, `(${PEMBERI_TUGAS})`, n2.x, n2.y, n2.w, n2.h, 11, "center");
+  drawTextS(page, lay, fonts.sans, `(${(opts.pemberiTugas || DEFAULT_SIGNERS.head.name).toUpperCase()})`, n2.x, n2.y, n2.w, n2.h, 11, "center");
 
   // ---- digital signatures --------------------------------------------------------------
   const sigTop = sh.rowY(16) + 2; // below the "TTD" caption

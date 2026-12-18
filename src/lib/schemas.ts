@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ESTIMASI_ITEMS } from "./types";
+import { ESTIMASI_ITEMS, KEPERLUAN_BIAYA, ST_LIMIT, TUM_LIMIT } from "./types";
 
 const iso = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Tanggal tidak valid");
 const txt = (max = 120) => z.string().trim().max(max);
@@ -13,30 +13,46 @@ export const signatureDataUrl = z
 
 const estimasiShape = Object.fromEntries(ESTIMASI_ITEMS.map((i) => [i.key, z.number().int().min(1).max(10_000_000_000).optional()]));
 
-export const stInput = z
-  .object({
-    nrp: req("NRP", 20),
-    nama: req("Nama"),
-    golongan: txt(20).optional(),
-    jabatan: req("Jabatan"),
-    divisi: req("Divisi"),
-    department: req("Department"),
-    perusahaanTujuan: req("Perusahaan tujuan"),
-    keperluanDinas: req("Keperluan dinas"),
-    serialNumber: txt(60).optional(),
-    daerahTujuan: req("Daerah / negara tujuan"),
-    tglBerangkat: iso,
-    tglKembali: iso,
-    statusJobKeterangan: txt(200).optional(),
-    estimasi: z.object(estimasiShape),
-    signature: signatureDataUrl,
-  })
-  .refine((v) => v.tglKembali >= v.tglBerangkat, { path: ["tglKembali"], message: "Tanggal kembali tidak boleh sebelum tanggal berangkat" })
-  .refine((v) => Object.values(v.estimasi).some((n) => typeof n === "number" && n > 0), {
-    path: ["estimasi"],
-    message: "Centang minimal satu rincian estimasi dan isi nominalnya",
-  });
+const rp = (n: number) => "Rp " + n.toLocaleString("id-ID");
+const estimasiTotal = (e: Record<string, number | undefined>) => Object.values(e).reduce<number>((a, b) => a + (b ?? 0), 0);
+
+const stFields = z.object({
+  nrp: req("NRP", 20),
+  nama: req("Nama"),
+  golongan: txt(20).optional(),
+  jabatan: req("Jabatan"),
+  divisi: req("Divisi"),
+  department: req("Department"),
+  perusahaanTujuan: req("Perusahaan tujuan"),
+  keperluanDinas: req("Keperluan dinas"),
+  serialNumber: txt(60).optional(),
+  daerahTujuan: req("Daerah / negara tujuan"),
+  tglBerangkat: iso,
+  tglKembali: iso,
+  statusJobKeterangan: txt(200).optional(),
+  estimasi: z.object(estimasiShape),
+  signature: signatureDataUrl,
+});
+
+/** Shared rules of the ST and the TUM, with the amount cap of each. */
+function withRules<T extends z.ZodType<z.infer<typeof stFields>>>(schema: T, limit: number, what: string) {
+  return schema
+    .refine((v) => v.tglKembali >= v.tglBerangkat, { path: ["tglKembali"], message: "Tanggal kembali tidak boleh sebelum tanggal berangkat" })
+    .refine((v) => Object.values(v.estimasi).some((n) => typeof n === "number" && n > 0), {
+      path: ["estimasi"],
+      message: "Centang minimal satu rincian estimasi dan isi nominalnya",
+    })
+    .refine((v) => estimasiTotal(v.estimasi) <= limit, {
+      path: ["estimasi"],
+      message: `Total ${what} maksimal ${rp(limit)}`,
+    });
+}
+
+export const stInput = withRules(stFields, ST_LIMIT, "estimasi Surat Tugas");
 export type StInput = z.infer<typeof stInput>;
+
+export const tumInput = withRules(stFields.extend({ stCode: req("Kode ST", 30) }), TUM_LIMIT, "Tambahan Uang Muka");
+export type TumInput = z.infer<typeof tumInput>;
 
 export const destinationInput = z
   .object({ nama: req("Cabang/site/kota tujuan", 60), mulai: iso, selesai: iso })
@@ -45,9 +61,9 @@ export const destinationInput = z
 export const lineInput = z.object({
   tanggal: iso,
   lokasi: req("Lokasi", 60),
-  keperluan: req("Keperluan biaya", 80),
+  keperluan: z.enum(KEPERLUAN_BIAYA, { error: "Pilih keperluan biaya" }),
   total: z.number().int().min(1, "Total biaya wajib diisi").max(10_000_000_000),
-  keterangan: txt(300).optional(),
+  keterangan: req("Keterangan", 300),
 });
 
 export const deklarasiInput = z.object({

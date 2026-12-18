@@ -8,7 +8,7 @@ export interface SignaturePadHandle {
   isEmpty(): boolean;
 }
 
-export const SignaturePad = forwardRef<SignaturePadHandle, { onChange?: (empty: boolean) => void }>(function SignaturePad({ onChange }, ref) {
+export const SignaturePad = forwardRef<SignaturePadHandle, { onChange?: (empty: boolean) => void; className?: string; hint?: string }>(function SignaturePad({ onChange, className, hint }, ref) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const drawing = useRef(false);
   const last = useRef<{ x: number; y: number } | null>(null);
@@ -84,10 +84,10 @@ export const SignaturePad = forwardRef<SignaturePadHandle, { onChange?: (empty: 
   }));
 
   return (
-    <div>
+    <div className="stack gap-2">
       <canvas
         ref={canvas}
-        className="sig"
+        className={className ? `sig ${className}` : "sig"}
         aria-label="Area tanda tangan"
         onPointerDown={(e) => {
           e.preventDefault();
@@ -108,8 +108,8 @@ export const SignaturePad = forwardRef<SignaturePadHandle, { onChange?: (empty: 
         onPointerUp={() => { drawing.current = false; last.current = null; }}
         onPointerCancel={() => { drawing.current = false; last.current = null; }}
       />
-      <div className="row" style={{ marginTop: 6, justifyContent: "space-between" }}>
-        <span className="sub" style={{ margin: 0 }}>{empty ? "Tanda tangan di dalam kotak di atas" : "Tanda tangan terisi"}</span>
+      <div className="row" style={{ justifyContent: "space-between" }}>
+        <span className="sub">{empty ? hint ?? "Tanda tangan di dalam kotak di atas" : "Tanda tangan terisi"}</span>
         <button type="button" className="btn sec sm" onClick={clear}>Hapus</button>
       </div>
     </div>

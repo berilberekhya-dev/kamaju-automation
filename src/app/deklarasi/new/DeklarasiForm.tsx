@@ -2,7 +2,10 @@
 import { useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Field } from "@/components/Field";
+import { KEPERLUAN_BIAYA } from "@/lib/types";
 import { SignaturePad, SignaturePadHandle } from "@/components/SignaturePad";
+import { ask } from "@/lib/ask";
+import { useLeaveWarning } from "@/lib/useLeaveWarning";
 import { blobToBase64, compressToJpeg, digits, rupiah } from "@/lib/clientImage";
 
 interface Prefill {
@@ -30,6 +33,9 @@ export function DeklarasiForm() {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [fatal, setFatal] = useState("");
   const [busy, setBusy] = useState(false);
+  const [upErrs, setUpErrs] = useState<string[]>([]);
+  const [touched, setTouched] = useState(false);
+  useLeaveWarning(touched && !busy);
 
   async function loadSt(e?: React.FormEvent) {
     e?.preventDefault();
@@ -38,7 +44,7 @@ export function DeklarasiForm() {
     const r = await fetch(`/api/st/${encodeURIComponent(c)}`);
     const j = await r.json();
     if (!r.ok) return setLoadErr(j.error ?? "Kode ST tidak ditemukan");
-    if (!j.prefill) return setLoadErr("Surat Tugas ini belum disetujui penuh, Deklarasi belum bisa dibuat.");
+    if (!j.prefill) return setLoadErr("Surat Tugas ini belum disetujui penuh, Deklarasi belum bisa dibuat");
     const p: Prefill = j.prefill;
     setSt(p);
     setCode(c);
@@ -51,12 +57,16 @@ export function DeklarasiForm() {
   const kembaliKaryawan = Math.max(total - uangMuka, 0);
   const kembaliKamaju = Math.max(uangMuka - total, 0);
 
+  const selisih = kembaliKaryawan ? `Pengeluaran melebihi uang muka. Kembali ke karyawan: ${rupiah(kembaliKaryawan)}`
+    : kembaliKamaju ? `Pengeluaran kurang dari uang muka. Kembali ke PT. Kamaju: ${rupiah(kembaliKamaju)}` : "Pengeluaran sama dengan uang muka";
+
   const setLine = (i: number, k: keyof Line, val: string) => setLines((p) => p.map((l, j) => (j === i ? { ...l, [k]: val } : l)));
   const setDest = (i: number, k: keyof Dest, val: string) => setDests((p) => p.map((l, j) => (j === i ? { ...l, [k]: val } : l)));
 
   async function addFiles(files: FileList | null) {
     if (!files) return;
     const list = Array.from(files);
+    setUpErrs([]);
     setUploading((n) => n + list.length);
     for (const f of list) {
       try {
@@ -76,11 +86,28 @@ export function DeklarasiForm() {
         if (!r.ok) throw new Error(`${f.name}: ${j.error}`);
         setAtts((p) => [...p, { fileId: j.fileId, name: j.name, mime: j.mime, line: "" }]);
       } catch (err) {
-        setFatal(err instanceof Error ? err.message : "Gagal mengunggah");
+        const msg = err instanceof Error ? err.message : "Gagal mengunggah";
+        setUpErrs((p) => [...p, msg]);
       } finally {
         setUploading((n) => n - 1);
       }
     }
+  }
+
+  async function removeDest(i: number) {
+    const d = dests[i];
+    if ((d.nama || d.mulai || d.selesai) && !(await ask({ title: `Hapus tujuan ${i + 1}?`, message: d.nama || "Tanggal yang sudah diisi akan hilang.", ok: "Hapus", danger: true }))) return;
+    setDests((p) => p.filter((_, j) => j !== i));
+  }
+  async function removeLine(i: number) {
+    const l = lines[i];
+    if (Object.values(l).some(Boolean) && !(await ask({ title: `Hapus baris ${i + 1}?`, message: [l.keperluan, l.total && rupiah(digits(l.total))].filter(Boolean).join(", ") || "Isi baris ini akan hilang.", ok: "Hapus", danger: true }))) return;
+    setLines((p) => p.filter((_, j) => j !== i));
+    // receipts of the removed line lose their link; those of later lines follow their line up
+    setAtts((p) => p.map((a) => { const n = Number(a.line); return n === i + 1 ? { ...a, line: "" } : n > i + 1 ? { ...a, line: String(n - 1) } : a; }));
+  }
+  async function removeAtt(a: Att) {
+    if (await ask({ title: "Hapus lampiran?", message: a.name, ok: "Hapus", danger: true })) setAtts((p) => p.filter((x) => x.fileId !== a.fileId));
   }
 
   function validate() {
@@ -96,7 +123,8 @@ export function DeklarasiForm() {
     lines.forEach((l, i) => {
       if (!l.tanggal) e[`l${i}t`] = "Wajib";
       if (!l.lokasi.trim()) e[`l${i}l`] = "Wajib";
-      if (!l.keperluan.trim()) e[`l${i}k`] = "Wajib";
+      if (!l.keperluan) e[`l${i}k`] = "Wajib";
+      if (!l.keterangan.trim()) e[`l${i}d`] = "Wajib";
       if (digits(l.total) < 1) e[`l${i}j`] = "Wajib";
     });
     if (atts.length === 0) e.atts = "Unggah minimal satu bukti pembayaran / nota";
@@ -110,9 +138,16 @@ export function DeklarasiForm() {
     const e = validate();
     setErrors(e);
     if (Object.keys(e).length) {
-      setFatal("Masih ada kolom yang belum lengkap. Periksa yang bertanda merah.");
+      setFatal("Masih ada kolom yang belum lengkap. Periksa yang bertanda merah");
+      // after React has painted the messages
+      requestAnimationFrame(() => document.querySelector(".err")?.scrollIntoView({ block: "center" }));
       return;
     }
+    if (!(await ask({
+      title: "Kirim Deklarasi?",
+      message: `Nama: ${head.nama}\nNRP: ${head.nrp}\nTotal pengeluaran: ${rupiah(total)}\n${selisih}\nLampiran: ${atts.length} file\n\nSetelah dikirim, data tidak bisa diubah.`,
+      ok: "Kirim", cancel: "Periksa lagi",
+    }))) return;
     setBusy(true);
     try {
       const r = await fetch("/api/deklarasi", {
@@ -127,7 +162,7 @@ export function DeklarasiForm() {
       });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error ?? "Gagal menyimpan");
-      router.push(`/deklarasi/${j.code}?new=1`);
+      router.replace(`/deklarasi/${j.code}?new=1`);
     } catch (err) {
       setFatal(err instanceof Error ? err.message : "Gagal menyimpan");
       setBusy(false);
@@ -136,36 +171,37 @@ export function DeklarasiForm() {
 
   if (!st) {
     return (
-      <>
+      <div className="sheet">
         <h1>Form Deklarasi</h1>
-        <p className="sub">Masukkan kode Surat Tugas (ST) Anda yang sudah disetujui. Data karyawan dan jumlah uang muka diambil dari ST tersebut.</p>
+        <p className="sub">Masukkan kode Surat Tugas (ST) Anda yang sudah disetujui. Data karyawan dan jumlah uang muka diambil dari ST tersebut</p>
         <form className="card" onSubmit={loadSt}>
+          <h2>Kode Surat Tugas</h2>
           <Field label="Kode ST" req error={loadErr}>
             <input type="text" value={code} onChange={(e) => setCode(e.target.value)} placeholder="ST-261216-AB12C" autoFocus />
           </Field>
-          <div style={{ marginTop: 12 }}><button className="btn">Lanjut</button></div>
+          <div><button className="btn">Lanjut</button></div>
         </form>
-      </>
+      </div>
     );
   }
 
   const E = (k: string) => errors[k];
   return (
-    <form onSubmit={submit} noValidate>
+    <form className="sheet" onSubmit={submit} onChange={() => setTouched(true)} noValidate>
       <h1>Form Deklarasi</h1>
       <p className="sub">Berdasarkan ST <b>{code}</b> · Jumlah uang muka <b>{rupiah(uangMuka)}</b></p>
 
       <div className="card">
         <h2>Data karyawan</h2>
         <div className="grid">
+          <Field label="Nama" req wide error={E("nama")}><input type="text" value={head.nama} onChange={(e) => setHead({ ...head, nama: e.target.value })} /></Field>
           <Field label="NRP" req error={E("nrp")}><input type="text" value={head.nrp} onChange={(e) => setHead({ ...head, nrp: e.target.value })} /></Field>
-          <Field label="Nama" req error={E("nama")}><input type="text" value={head.nama} onChange={(e) => setHead({ ...head, nama: e.target.value })} /></Field>
           <Field label="Divisi" req error={E("divisi")}><input type="text" value={head.divisi} onChange={(e) => setHead({ ...head, divisi: e.target.value })} /></Field>
           <Field label="Department" req error={E("department")}><input type="text" value={head.department} onChange={(e) => setHead({ ...head, department: e.target.value })} /></Field>
           <Field label="Status job" req error={E("statusJob")}><input type="text" value={head.statusJob} onChange={(e) => setHead({ ...head, statusJob: e.target.value })} /></Field>
           <Field label="S/R"><input type="text" value={head.sr} onChange={(e) => setHead({ ...head, sr: e.target.value })} /></Field>
         </div>
-        <div style={{ marginTop: 12 }}>
+        <div>
           <Field label="Keperluan" req error={E("keperluan")}><input type="text" value={head.keperluan} onChange={(e) => setHead({ ...head, keperluan: e.target.value })} /></Field>
         </div>
       </div>
@@ -179,7 +215,7 @@ export function DeklarasiForm() {
               <Field label="Tanggal mulai" req error={E(`d${i}m`)}><input type="date" value={d.mulai} onChange={(e) => setDest(i, "mulai", e.target.value)} /></Field>
               <Field label="Tanggal selesai" req error={E(`d${i}s`)}><input type="date" min={d.mulai || undefined} value={d.selesai} onChange={(e) => setDest(i, "selesai", e.target.value)} /></Field>
             </div>
-            {dests.length > 1 && <button type="button" className="btn sec sm" style={{ marginTop: 8 }} onClick={() => setDests(dests.filter((_, j) => j !== i))}>Hapus tujuan</button>}
+            {dests.length > 1 && <button type="button" className="btn sec sm" onClick={() => removeDest(i)}>Hapus tujuan</button>}
           </div>
         ))}
         {dests.length < 4 && <button type="button" className="btn sec sm" onClick={() => setDests([...dests, { nama: "", mulai: "", selesai: "" }])}>+ Tambah tujuan (maks. 4)</button>}
@@ -187,27 +223,32 @@ export function DeklarasiForm() {
 
       <div className="card">
         <h2>Rincian pengeluaran</h2>
-        <p className="sub">Tambahkan baris sebanyak yang dibutuhkan; formulir cetak akan menambah baris otomatis bila lebih dari 9.</p>
+        <p className="sub">Tambah baris sesuai kebutuhan</p>
         {lines.map((l, i) => (
           <div className="line" key={i}>
             <b>Baris {i + 1}</b>
-            <div className="grid" style={{ marginTop: 8 }}>
+            <div className="grid">
               <Field label="Tanggal" req error={E(`l${i}t`)}><input type="date" value={l.tanggal} onChange={(e) => setLine(i, "tanggal", e.target.value)} /></Field>
               <Field label="Lokasi" req error={E(`l${i}l`)}><input type="text" value={l.lokasi} onChange={(e) => setLine(i, "lokasi", e.target.value)} /></Field>
-              <Field label="Keperluan biaya" req error={E(`l${i}k`)}><input type="text" value={l.keperluan} onChange={(e) => setLine(i, "keperluan", e.target.value)} placeholder="UPD, BBM, Hotel…" /></Field>
+              <Field label="Keperluan biaya" req error={E(`l${i}k`)}>
+                <select value={l.keperluan} onChange={(e) => setLine(i, "keperluan", e.target.value)}>
+                  <option value="" disabled>Pilih…</option>
+                  {KEPERLUAN_BIAYA.map((k) => <option key={k} value={k}>{k}</option>)}
+                </select>
+              </Field>
               <Field label="Total biaya (Rp)" req error={E(`l${i}j`)}>
                 <input type="text" inputMode="numeric" value={l.total ? digits(l.total).toLocaleString("id-ID") : ""} onChange={(e) => setLine(i, "total", e.target.value)} />
               </Field>
             </div>
-            <div style={{ marginTop: 8 }}>
-              <Field label="Keterangan (jelaskan tiap pengeluaran)"><input type="text" value={l.keterangan} maxLength={300} onChange={(e) => setLine(i, "keterangan", e.target.value)} placeholder="Contoh: UPD 19 hari (12 Okt - 30 Okt 2026)" /></Field>
+            <div>
+              <Field label="Keterangan (jelaskan tiap pengeluaran)" req error={E(`l${i}d`)}><input type="text" value={l.keterangan} maxLength={300} onChange={(e) => setLine(i, "keterangan", e.target.value)} placeholder="Contoh: UPD 19 hari (12 Okt - 30 Okt 2026)" /></Field>
             </div>
-            {lines.length > 1 && <button type="button" className="btn sec sm" style={{ marginTop: 8 }} onClick={() => { setLines(lines.filter((_, j) => j !== i)); setAtts((p) => p.map((a) => (a.line === String(i + 1) ? { ...a, line: "" } : a))); }}>Hapus baris</button>}
+            {lines.length > 1 && <button type="button" className="btn sec sm" onClick={() => removeLine(i)}>Hapus baris</button>}
           </div>
         ))}
         {lines.length < 40 && <button type="button" className="btn sec" onClick={() => setLines([...lines, emptyLine()])}>+ Tambah baris</button>}
-        <div className="total"><span>TOTAL PENGELUARAN</span><span>{rupiah(total)}</span></div>
-        <table className="t" style={{ marginTop: 8 }}>
+        <div className="total"><span>Total pengeluaran</span><span>{rupiah(total)}</span></div>
+        <table className="t">
           <tbody>
             <tr><td>Jumlah uang muka (dari ST)</td><td style={{ textAlign: "right" }}>{rupiah(uangMuka)}</td></tr>
             <tr><td>Jumlah pengeluaran</td><td style={{ textAlign: "right" }}>{rupiah(total)}</td></tr>
@@ -215,33 +256,40 @@ export function DeklarasiForm() {
             <tr><td>Kembali ke PT. Kamaju</td><td style={{ textAlign: "right" }}>{kembaliKamaju ? rupiah(kembaliKamaju) : "—"}</td></tr>
           </tbody>
         </table>
+        {total > 0 && total !== uangMuka && <div className="notice warn" role="status">{selisih}</div>}
       </div>
 
       <div className="card">
         <h2>Lampiran: bukti pembayaran &amp; nota</h2>
-        <p className="sub">Foto (otomatis dikecilkan) atau PDF maks. 3 MB. Lampiran dicetak di bawah form Deklarasi.</p>
+        <p className="sub">Foto (otomatis dikecilkan) atau PDF maks. 3 MB. Lampiran dicetak di bawah form Deklarasi</p>
         <input type="file" accept="image/*,application/pdf" multiple onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
+        {upErrs.length > 0 && (
+          <div className="notice bad row" role="alert">
+            <div style={{ flex: 1 }}><b>File ini tidak terunggah:</b>{upErrs.map((m, i) => <div key={i}>{m}</div>)}</div>
+            <button type="button" className="btn sec sm" onClick={() => setUpErrs([])}>Tutup</button>
+          </div>
+        )}
         {uploading > 0 && <p className="sub">Mengunggah {uploading} file…</p>}
         {E("atts") && <div className="err">{E("atts")}</div>}
         {atts.map((a, i) => (
-          <div className="row" key={a.fileId} style={{ marginTop: 8 }}>
+          <div className="row" key={a.fileId}>
             <span style={{ flex: 1, minWidth: 140 }}>{a.name}</span>
             <select style={{ width: 190 }} value={a.line} onChange={(e) => setAtts((p) => p.map((x, j) => (j === i ? { ...x, line: e.target.value } : x)))}>
               <option value="">Untuk baris… (opsional)</option>
               {lines.map((_, j) => <option key={j} value={j + 1}>Baris {j + 1}</option>)}
             </select>
-            <button type="button" className="btn sec sm" onClick={() => setAtts(atts.filter((_, j) => j !== i))}>Hapus</button>
+            <button type="button" className="btn sec sm" onClick={() => removeAtt(a)}>Hapus</button>
           </div>
         ))}
       </div>
 
       <div className="card">
         <h2>Tanda tangan pelaksana tugas</h2>
-        <SignaturePad ref={pad} />
+        <SignaturePad ref={pad} onChange={() => setTouched(true)} />
         {E("signature") && <div className="err">{E("signature")}</div>}
       </div>
 
-      {fatal && <div className="notice" style={{ borderColor: "var(--bad)", marginBottom: 12 }}>{fatal}</div>}
+      {fatal && <div className="notice bad" role="alert">{fatal}</div>}
       <button className="btn" disabled={busy || uploading > 0}>{busy ? "Mengirim…" : "Kirim Deklarasi"}</button>
     </form>
   );

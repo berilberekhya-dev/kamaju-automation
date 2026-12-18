@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getStore } from "@/lib/store";
 import { handle, normCode, requireAdmin } from "@/lib/http";
-import { HttpError, approve, nextStep, reject, undoLast, CHAINS } from "@/lib/service";
+import { HttpError, approve, nextStep, reject, undoLast, chainView, stepLabel } from "@/lib/service";
+import { getSigners } from "@/lib/signers";
 
 export const runtime = "nodejs";
 
@@ -13,10 +14,12 @@ export async function GET(_req: Request, ctx: { params: Promise<{ code: string }
     if (!rec) throw new HttpError(404, "Dokumen tidak ditemukan");
     const { signatureFileId: _s, ...rest } = rec;
     void _s;
+    const signers = await getSigners();
+    const next = nextStep(rec);
     return NextResponse.json({
       ...rest,
-      next: nextStep(rec),
-      chain: CHAINS[rec.type].map((s) => ({ step: s.step, label: s.label, at: rec.approvals[s.step]?.at ?? null })),
+      next: next ? { step: next.step, label: stepLabel(rec, next, signers) } : null,
+      chain: chainView(rec, signers),
     });
   } catch (e) {
     return handle(e);

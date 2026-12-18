@@ -48,8 +48,8 @@ export const gasStore: Store = {
     const rows = await call<string[]>("listRecords", { type: type ?? null });
     return rows.map((j) => JSON.parse(j) as AnyRecord);
   },
-  async putFile(name, mime, bytes) {
-    return call<string>("putFile", { name, mime, base64: b64(bytes) });
+  async putFile(name, mime, bytes, kind = "upload") {
+    return call<string>("putFile", { name, mime, kind, base64: b64(bytes) });
   },
   async getFile(fileId): Promise<StoredFile | null> {
     const f = await call<{ name: string; mime: string; base64: string } | null>("getFile", { fileId });

@@ -10,7 +10,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ code: string }
     const code = normCode((await ctx.params).code);
     const rec = await getStore().getRecord(code);
     if (!rec || rec.type !== "deklarasi") throw new HttpError(404, "Kode deklarasi tidak ditemukan");
-    return NextResponse.json(publicView(rec));
+    return NextResponse.json(await publicView(rec));
   } catch (e) {
     return handle(e);
   }

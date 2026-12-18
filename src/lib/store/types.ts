@@ -1,4 +1,6 @@
-import type { AnyRecord } from "../types";
+import type { AnyRecord, DocType } from "../types";
+
+export type FileKind = "upload" | "final" | "signer";
 
 export interface StoredFile {
   name: string;
@@ -12,8 +14,10 @@ export interface StoredFile {
 export interface Store {
   putRecord(rec: AnyRecord): Promise<void>;
   getRecord(code: string): Promise<AnyRecord | null>;
-  listRecords(type?: "st" | "deklarasi"): Promise<AnyRecord[]>;
-  putFile(name: string, mime: string, bytes: Uint8Array): Promise<string>;
+  listRecords(type?: DocType): Promise<AnyRecord[]>;
+  /** kind decides the Drive subfolder: "upload" (submitter signature, receipts: deleted
+   *  30 days after submission), "final" (saved final PDFs) and "signer" (approver images). */
+  putFile(name: string, mime: string, bytes: Uint8Array, kind?: FileKind): Promise<string>;
   getFile(fileId: string): Promise<StoredFile | null>;
   getSetting(key: string): Promise<string | null>;
   putSetting(key: string, value: string): Promise<void>;

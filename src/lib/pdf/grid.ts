@@ -45,6 +45,8 @@ export interface SetOpts {
   color?: string;
   /** For amounts: draw "Rp" at the left edge and the number at the right edge. */
   accounting?: boolean;
+  /** Replaces the "Rp" that `accounting` draws. */
+  currency?: string;
 }
 interface Item extends SetOpts {
   text: string;
@@ -346,7 +348,7 @@ export class Sheet {
       const num = safeText(font, raw);
       const size = baseSize;
       const y0 = oy - (rc.y + rc.h / 2) * s - size * 0.35 * s;
-      page.drawText("Rp", { x: ox + (rc.x + PAD) * s, y: y0, size: size * s, font, color: colr });
+      page.drawText(item.currency ?? "Rp", { x: ox + (rc.x + PAD) * s, y: y0, size: size * s, font, color: colr });
       const w = font.widthOfTextAtSize(num, size * s);
       page.drawText(num, { x: ox + (rc.x + rc.w - PAD) * s - w, y: y0, size: size * s, font, color: colr });
       return;

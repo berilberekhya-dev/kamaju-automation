@@ -1,5 +1,8 @@
 import type { Metadata, Viewport } from "next";
+import { Barlow } from "next/font/google";
 import Link from "next/link";
+import { HeaderMenu } from "@/components/HeaderMenu";
+import { BackButton } from "@/components/BackButton";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -9,18 +12,24 @@ export const metadata: Metadata = {
 };
 export const viewport: Viewport = { width: "device-width", initialScale: 1 };
 
+const barlow = Barlow({ subsets: ["latin"], weight: ["400", "500", "600", "700"] });
+
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="id">
+    <html lang="id" className={barlow.className}>
       <body>
         <header className="top">
           <div className="wrap">
-            <Link href="/">KAMAJU · Surat Tugas &amp; Deklarasi</Link>
-            <span className="sp" />
-            <Link href="/admin" style={{ fontWeight: 400, opacity: 0.85 }}>Admin</Link>
+            <Link href="/" className="home">
+              <img src="/logo.svg" alt="KAMAJU - PT Kanitra Mitra Jayautama" width={144} height={50} />
+            </Link>
+            <HeaderMenu />
           </div>
         </header>
-        <main className="wrap">{children}</main>
+        <main className="wrap">
+          <BackButton />
+          {children}
+        </main>
       </body>
     </html>
   );

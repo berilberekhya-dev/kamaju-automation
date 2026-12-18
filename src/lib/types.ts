@@ -1,21 +1,38 @@
 /** Shared domain types and constants (usable on both server and client). */
 
-export const PEMBERI_TUGAS = "EDY SAPUTRA";
-export const SPV_NAME = "ANDI WIJAYA"; // paraf only, the name is never printed at the paraf
-export const DEKLARASI_APPROVERS = [
-  { key: "maulyna", label: "Pemeriksa", name: "MAULYNA JUNIARTI" },
-  { key: "andi", label: "Pemeriksa", name: "ANDI WIJAYA" },
-  { key: "edy", label: "Menyetujui", name: "EDY SAPUTRA" },
-] as const;
-
-/** Keys of signature images the admin keeps in the system. */
-export type SignatureKey = "andi_paraf" | "edy" | "maulyna" | "andi";
-export const SIGNATURE_SLOTS: { key: SignatureKey; label: string; hint: string }[] = [
-  { key: "andi_paraf", label: "Paraf Andi Wijaya (Surat Tugas)", hint: "Paraf singkat, dipasang di sebelah kotak Pemberi Tugas" },
-  { key: "edy", label: "Tanda tangan Edy Saputra", hint: "Dipakai di Surat Tugas dan Deklarasi" },
-  { key: "maulyna", label: "Tanda tangan Maulyna Juniarti", hint: "Pemeriksa pertama di Deklarasi" },
-  { key: "andi", label: "Tanda tangan Andi Wijaya", hint: "Pemeriksa kedua di Deklarasi" },
+/** The three people who sign besides the submitter. Who fills each role is kept in the
+ *  store (admin menu "Penanggung jawab"), so a change of staff needs no code change. */
+export type SignerRole = "checker" | "spv" | "head";
+export interface Signer {
+  /** Name as it should read; printed in capitals on the forms. */
+  name: string;
+  /** Stored file id of the signature (transparent PNG). */
+  signatureFileId?: string;
+  /** SPV only: the short paraf used on the Surat Tugas / TUM. */
+  parafFileId?: string;
+  updatedAt?: string;
+}
+export type Signers = Record<SignerRole, Signer>;
+export const SIGNER_ROLES: { role: SignerRole; title: string; uses: string; paraf: boolean }[] = [
+  { role: "checker", title: "Admin / Pemeriksa", uses: "Pemeriksa pertama di Deklarasi (nama + tanda tangan)", paraf: false },
+  { role: "spv", title: "Supervisor (SPV)", uses: "Paraf di Surat Tugas & TUM (tanpa nama). Pemeriksa kedua di Deklarasi (nama + tanda tangan)", paraf: true },
+  { role: "head", title: "Dept Head / Pemberi Tugas", uses: "Pemberi Tugas di Surat Tugas & TUM, Menyetujui di Deklarasi (nama + tanda tangan)", paraf: false },
 ];
+/** Used only until the admin saves the first change. */
+export const DEFAULT_SIGNERS: Signers = {
+  checker: { name: "Maulyna Juniarti" },
+  spv: { name: "Andi Wijaya" },
+  head: { name: "Edy Saputra" },
+};
+
+/** Old fixed signature slots (kept so stored data and the old API keep working). */
+export type SignatureKey = "andi_paraf" | "edy" | "maulyna" | "andi";
+export const LEGACY_SLOTS: Record<SignatureKey, { role: SignerRole; kind: "signature" | "paraf" }> = {
+  andi_paraf: { role: "spv", kind: "paraf" },
+  edy: { role: "head", kind: "signature" },
+  maulyna: { role: "checker", kind: "signature" },
+  andi: { role: "spv", kind: "signature" },
+};
 
 export const ESTIMASI_ITEMS = [
   { key: "tiketGad", label: "Tiket by GAD" },
@@ -32,6 +49,11 @@ export const ESTIMASI_ITEMS = [
   { key: "lainLain", label: "Lain-lain" },
 ] as const;
 export type EstimasiKey = (typeof ESTIMASI_ITEMS)[number]["key"];
+
+/** Amount limits (Rupiah), checked in the forms and again on the server. */
+export const ST_LIMIT = 5_000_000;
+/** TUM (Tambahan Uang Muka): only one per ST, so this is the cap for the whole TUM. */
+export const TUM_LIMIT = 3_000_000;
 
 export type StStatus = "SUBMITTED" | "SPV_OK" | "APPROVED" | "REJECTED";
 export type DklStatus = "SUBMITTED" | "MAULYNA_OK" | "ANDI_OK" | "APPROVED" | "REJECTED";
@@ -53,6 +75,15 @@ export interface StData {
   /** Only ticked items are present; value is the amount in Rupiah. */
   estimasi: Partial<Record<EstimasiKey, number>>;
 }
+
+/** TUM = an extra advance on top of an approved ST: the same fields as the ST,
+ *  the amounts are the extra money, plus the ST it belongs to. */
+export interface TumData extends StData {
+  stCode: string;
+}
+
+/** Deklarasi "Keperluan biaya" choices (dropdown); printed upper-case on the form. */
+export const KEPERLUAN_BIAYA = ["UPD", "Hotel", "Transport", "BBM", "Laundry", "UT School", "Cuci Mobil", "E-Toll", "Consumable", "Lainnya"] as const;
 
 export interface Destination {
   nama: string;
@@ -90,13 +121,19 @@ export interface DeklarasiData {
   tempat: string; // "Palembang"
 }
 
+export type DocType = "st" | "tum" | "deklarasi";
+
 export interface Approval {
   by: string;
   at: string;
+  /** Who held the role when this was stamped, and the exact image used. A signed document
+   *  keeps these even after the admin changes the person or the signature later. */
+  name?: string;
+  fileId?: string;
 }
 export interface RecordBase<T, S extends string> {
   code: string;
-  type: "st" | "deklarasi";
+  type: DocType;
   status: S;
   createdAt: string;
   updatedAt: string;
@@ -105,7 +142,13 @@ export interface RecordBase<T, S extends string> {
   signatureFileId: string;
   approvals: Record<string, Approval>;
   rejectNote?: string;
+  /** Saved copy of the finished PDF (approved, or as it stood when rejected). Kept forever. */
+  finalPdfFileId?: string;
+  /** Set by the daily Apps Script cleanup once the uploads (submitter signature, receipts)
+   *  were deleted, 30 days after submission. The data and the final PDF stay. */
+  purgedAt?: string;
 }
 export type StRecord = RecordBase<StData, StStatus>;
+export type TumRecord = RecordBase<TumData, StStatus>;
 export type DeklarasiRecord = RecordBase<DeklarasiData, DklStatus>;
-export type AnyRecord = StRecord | DeklarasiRecord;
+export type AnyRecord = StRecord | TumRecord | DeklarasiRecord;

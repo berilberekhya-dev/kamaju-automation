@@ -1,6 +1,7 @@
 "use client";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { Field } from "@/components/Field";
 
 export function Login() {
   const router = useRouter();
@@ -20,10 +21,10 @@ export function Login() {
           else { setErr((await r.json()).error ?? "Gagal login"); setBusy(false); }
         }}
       >
-        <label className="f">Password</label>
-        <input type="password" value={pw} onChange={(e) => setPw(e.target.value)} autoFocus autoComplete="current-password" />
-        {err && <div className="err">{err}</div>}
-        <div style={{ marginTop: 12 }}><button className="btn" disabled={busy}>Masuk</button></div>
+        <Field label="Password" error={err}>
+          <input type="password" value={pw} onChange={(e) => setPw(e.target.value)} autoFocus autoComplete="current-password" />
+        </Field>
+        <button className="btn" disabled={busy}>Masuk</button>
       </form>
     </>
   );

@@ -1,8 +1,8 @@
-import { PDFDocument, PDFFont } from "pdf-lib";
+import { PDFDocument, PDFFont, PDFImage, PDFPage } from "pdf-lib";
 import template from "./templates/deklarasi.json";
 import { Sheet, Template, embedFonts, drawBox, drawBracketPair, drawLineS, drawTextS, Layout, safeText } from "./grid";
 import { EMU, loadLogo, embedImage, drawImageIn } from "./common";
-import { DeklarasiData } from "../types";
+import { DEFAULT_SIGNERS, DeklarasiData } from "../types";
 import { fmtDmy, fmtLong, fmtShort, fmtNumber, daysBetween } from "../format";
 
 export type DeklarasiSignatures = {
@@ -48,7 +48,12 @@ function countLines(font: PDFFont, text: string, size: number, width: number): n
 export async function renderDeklarasiPdf(
   data: DeklarasiData,
   sig: DeklarasiSignatures,
-  opts: { tanggalSurat: string; attachments?: AttachmentFile[] },
+  opts: {
+    tanggalSurat: string;
+    attachments?: AttachmentFile[];
+    /** Names printed under the approvers' signatures (Pemeriksa 1, Pemeriksa 2, Menyetujui). */
+    names?: { maulyna?: string; andi?: string; edy?: string };
+  },
 ): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
   doc.setTitle(`Deklarasi - ${data.nama}`);
@@ -132,6 +137,11 @@ export async function renderDeklarasiPdf(
   else if (total < d.uangMuka) sh.setO("AB35", fmtNumber(d.uangMuka - total), { accounting: true, bold: true });
   sh.setO("AA36", `${d.tempat} , ${fmtDmy(opts.tanggalSurat)}`);
   sh.setO("AA41", d.nama, { align: "center" });
+  // approvers' names (the workbook has them typed in; they follow the admin's settings)
+  const nm = opts.names ?? {};
+  sh.setO("C35", (nm.maulyna || DEFAULT_SIGNERS.checker.name).toUpperCase());
+  sh.setO("J35", (nm.andi || DEFAULT_SIGNERS.spv.name).toUpperCase());
+  sh.setO("M41", (nm.edy || DEFAULT_SIGNERS.head.name).toUpperCase());
 
   // ---- page + layout
   const page = doc.addPage(A4);
@@ -190,12 +200,9 @@ export async function renderDeklarasiPdf(
   // Pelaksana Tugas (submitter)
   await above(sig.pelaksana, sh.colX(27), sh.colX(33) - sh.colX(27), sh.rowY(sh.mapRow(37)) + 14, sh.rowY(sh.mapRow(41)) + 2);
 
-  // ---- attachments (bills, proofs) go after the form, one per page
-  let n = 0;
-  for (const att of opts.attachments ?? []) {
-    n += 1;
-    await appendAttachment(doc, fonts.sans, att, n);
-  }
+  // ---- attachments (bills, proofs) go after the form. PDFs keep their own pages; photos share
+  //      pages when they stay readable (see receiptPages)
+  await appendAttachments(doc, fonts.sans, opts.attachments ?? []);
   return doc.save();
 }
 
@@ -207,23 +214,87 @@ async function drawStretched(
   page.drawImage(img, { x: lay.ox + x * lay.scale, y: lay.oy - (y + h) * lay.scale, width: w * lay.scale, height: h * lay.scale });
 }
 
-async function appendAttachment(doc: PDFDocument, font: PDFFont, att: AttachmentFile, n: number) {
-  const caption = safeText(font, `Lampiran ${n}${att.caption ? " - " + att.caption : ""}`);
-  if (att.mime === "application/pdf") {
-    const src = await PDFDocument.load(att.bytes, { ignoreEncryption: true });
-    const pages = await doc.copyPages(src, src.getPageIndices());
-    pages.forEach((p, i) => {
-      doc.addPage(p);
-      if (i === 0) p.drawText(caption, { x: 20, y: p.getHeight() - 14, size: 8, font });
-    });
-    return;
+// ---- receipts after the form -----------------------------------------------------------------
+const PAGE_M = 28; // page margin
+const GAP = 12; // between slots
+const CAP = 12; // caption line above each photo
+const AREA_W = A4[0] - PAGE_M * 2;
+const AREA_H = A4[1] - PAGE_M * 2;
+const HALF = { w: AREA_W, h: (AREA_H - GAP) / 2 - CAP };
+const QUARTER = { w: (AREA_W - GAP) / 2, h: (AREA_H - GAP) / 2 - CAP };
+const FULL = { w: AREA_W, h: AREA_H - CAP };
+/** Natural print size of a photo: 96 dpi (0.75 pt per pixel), like an image at 100% on screen. */
+const PT_PER_PX = 0.75;
+
+export type ReceiptSize = "full" | "half" | "quarter";
+const fitK = (slot: { w: number; h: number }, w: number, h: number) => Math.min(slot.w / w, slot.h / h);
+/** Scale a photo gets when it has a page to itself: its natural size, shrunk only if it is
+ *  bigger than the page. Never enlarged. */
+const aloneK = (w: number, h: number) => Math.min(fitK(FULL, w, h), PT_PER_PX);
+/** Receipts are never made smaller to share a page: a photo goes 4 or 2 to a page only when
+ *  it fits there at the very size it would have on a page of its own. */
+export function receiptSize(pxW: number, pxH: number): ReceiptSize {
+  const k = aloneK(pxW, pxH) - 1e-9;
+  if (fitK(QUARTER, pxW, pxH) >= k) return "quarter";
+  if (fitK(HALF, pxW, pxH) >= k) return "half";
+  return "full";
+}
+
+type Slot = { x: number; y: number; w: number; h: number }; // y from the top, in points
+async function appendAttachments(doc: PDFDocument, font: PDFFont, atts: AttachmentFile[]) {
+  // Lay photos out in order. A page has two rows; a row holds one half-size photo or two
+  // quarter-size ones. A full-size photo or a PDF starts a new page.
+  let page: PDFPage | null = null;
+  let row = 2; // rows used on the current page
+  let col = 2; // quarter photos in the current row
+  const newPage = () => { page = doc.addPage(A4); row = 0; col = 2; };
+  const rowTop = (r: number) => PAGE_M + r * ((AREA_H + GAP) / 2);
+
+  for (const [i, att] of atts.entries()) {
+    const caption = safeText(font, `Lampiran ${i + 1}${att.caption ? " - " + att.caption : ""}`);
+    if (att.mime === "application/pdf") {
+      const src = await PDFDocument.load(att.bytes, { ignoreEncryption: true });
+      const pages = await doc.copyPages(src, src.getPageIndices());
+      pages.forEach((p, k) => {
+        doc.addPage(p);
+        if (k === 0) p.drawText(caption, { x: 20, y: p.getHeight() - 14, size: 8, font });
+      });
+      row = 2; col = 2; // next photo starts a fresh page
+      continue;
+    }
+    const img = await embedImage(doc, att.bytes);
+    const size = receiptSize(img.width, img.height);
+    let slot: Slot;
+    if (size === "full") {
+      newPage();
+      slot = { x: PAGE_M, y: PAGE_M, w: FULL.w, h: FULL.h + CAP };
+      row = 2;
+    } else if (size === "half") {
+      if (row >= 2) newPage();
+      slot = { x: PAGE_M, y: rowTop(row), w: HALF.w, h: HALF.h + CAP };
+      row += 1; col = 2;
+    } else {
+      if (col >= 2) {
+        if (row >= 2) newPage();
+        row += 1; col = 0;
+      }
+      slot = { x: PAGE_M + col * (QUARTER.w + GAP), y: rowTop(row - 1), w: QUARTER.w, h: QUARTER.h + CAP };
+      col += 1;
+    }
+    drawReceipt(page!, font, img, caption, slot);
   }
-  const page = doc.addPage(A4);
-  const img = await embedImage(doc, att.bytes);
-  const m = 28, top = 40;
-  const k = Math.min((A4[0] - m * 2) / img.width, (A4[1] - m - top) / img.height, 1.6);
+}
+
+function drawReceipt(page: PDFPage, font: PDFFont, img: PDFImage, caption: string, s: Slot) {
+  let size = 8;
+  while (size > 6 && font.widthOfTextAtSize(caption, size) > s.w) size -= 0.5;
+  let text = caption;
+  while (text.length > 4 && font.widthOfTextAtSize(text, size) > s.w) text = text.slice(0, -2);
+  if (text !== caption) text = text.slice(0, -1) + "…";
+  page.drawText(safeText(font, text), { x: s.x, y: A4[1] - s.y - size, size, font });
+  const boxH = s.h - CAP;
+  const k = Math.min(aloneK(img.width, img.height), fitK({ w: s.w, h: boxH }, img.width, img.height));
   const w = img.width * k, h = img.height * k;
-  page.drawText(caption, { x: m, y: A4[1] - 22, size: 9, font });
-  page.drawImage(img, { x: (A4[0] - w) / 2, y: A4[1] - top - h, width: w, height: h });
+  page.drawImage(img, { x: s.x + (s.w - w) / 2, y: A4[1] - (s.y + CAP) - h, width: w, height: h });
 }
 export { drawBox };
