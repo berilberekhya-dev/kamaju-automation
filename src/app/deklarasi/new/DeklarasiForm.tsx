@@ -8,6 +8,7 @@ import { ask } from "@/lib/ask";
 import { useLeaveWarning } from "@/lib/useLeaveWarning";
 import { enqueue } from "@/lib/outbox";
 import { cachedView, fetchView } from "@/lib/viewCache";
+import { WhatsAppButton } from "@/components/WhatsAppButton";
 import { FormSkeleton } from "@/components/Skeleton";
 import { celebrate } from "@/lib/celebrate";
 import { blobToBase64, compressToJpeg, digits, rupiah } from "@/lib/clientImage";
@@ -202,6 +203,10 @@ export function DeklarasiForm() {
           <div><button className="btn" disabled={looking} aria-busy={looking}>Lanjut</button></div>
         </form>
         {looking && <FormSkeleton />}
+        <div className="notice">
+          <b>Lupa kode ST?</b> Hubungi admin, sebutkan nama dan NRP Anda.
+          <div style={{ marginTop: 8 }}><WhatsAppButton message="Halo {admin}, saya ingin mengisi Deklarasi tetapi lupa kode ST saya. Mohon dibantu. Nama saya: , NRP: " /></div>
+        </div>
       </div>
     );
   }

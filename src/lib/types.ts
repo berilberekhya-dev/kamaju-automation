@@ -10,6 +10,8 @@ export interface Signer {
   signatureFileId?: string;
   /** SPV only: the short paraf used on the Surat Tugas / TUM. */
   parafFileId?: string;
+  /** Admin role only: WhatsApp number in international form without "+" (62...), used by the "Chat admin" buttons. */
+  phone?: string;
   updatedAt?: string;
 }
 export type Signers = Record<SignerRole, Signer>;
@@ -20,7 +22,7 @@ export const SIGNER_ROLES: { role: SignerRole; title: string; uses: string; para
 ];
 /** Used only until the admin saves the first change. */
 export const DEFAULT_SIGNERS: Signers = {
-  checker: { name: "Maulyna Juniarti" },
+  checker: { name: "Maulyna Juniarti", phone: "6285609459604" },
   spv: { name: "Andi Wijaya" },
   head: { name: "Edy Saputra" },
 };

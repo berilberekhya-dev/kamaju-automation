@@ -38,6 +38,7 @@ export interface SignerUpdate {
   name?: string;
   signature?: Uint8Array;
   paraf?: Uint8Array;
+  phone?: string;
 }
 
 /** Save one role as a package: name and/or new images. Returns the updated role. */
@@ -47,6 +48,7 @@ export async function updateSigner(role: SignerRole, u: SignerUpdate): Promise<S
   const cur = { ...all[role] };
   const slug = role === "checker" ? "admin" : role;
   const stamp = new Date().toISOString();
+  if (u.phone !== undefined) cur.phone = u.phone;
   if (u.name !== undefined) cur.name = u.name.trim().replace(/\s+/g, " ");
   if (u.signature) cur.signatureFileId = await store.putFile(`ttd-${slug}-${stamp.slice(0, 10)}.png`, "image/png", u.signature, "signer");
   if (u.paraf) cur.parafFileId = await store.putFile(`paraf-${slug}-${stamp.slice(0, 10)}.png`, "image/png", u.paraf, "signer");

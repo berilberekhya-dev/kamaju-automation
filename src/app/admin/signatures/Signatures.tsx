@@ -11,7 +11,7 @@ import { PdfPreview } from "@/components/PdfPreview";
 
 interface Row {
   role: SignerRole; title: string; uses: string; paraf: boolean;
-  name: string; hasSignature: boolean; hasParaf: boolean; updatedAt: string | null; version: string;
+  name: string; phone?: string; hasSignature: boolean; hasParaf: boolean; updatedAt: string | null; version: string;
 }
 type Kind = "signature" | "paraf";
 const KIND_LABEL: Record<Kind, string> = { signature: "Tanda tangan", paraf: "Paraf" };
@@ -46,6 +46,7 @@ export function Signatures() {
               <div className="sub">{r.title}</div>
               <div style={{ fontSize: "1.2rem", fontWeight: 700 }}>{r.name}</div>
               <div className="sub">{r.uses}</div>
+              {r.role === "checker" && r.phone && <div className="sub">WhatsApp: +{r.phone}</div>}
             </div>
             {(() => {
               const missing = !r.hasSignature || (r.paraf && !r.hasParaf);
@@ -98,11 +99,13 @@ export function Signatures() {
 
 function Editor({ row, onCancel, onSaved }: { row: Row; onCancel: () => void; onSaved: (msg: string) => void }) {
   const [name, setName] = useState(row.name);
+  const [phone, setPhone] = useState(row.phone ?? "");
   const [images, setImages] = useState<Partial<Record<Kind, string>>>({});
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const kinds: Kind[] = row.paraf ? ["signature", "paraf"] : ["signature"];
   const nameChanged = name.trim().replace(/\s+/g, " ") !== row.name;
+  const phoneChanged = row.role === "checker" && phone.trim() !== (row.phone ?? "");
 
   async function save() {
     setErr("");
@@ -118,11 +121,11 @@ function Editor({ row, onCancel, onSaved }: { row: Row; onCancel: () => void; on
       });
       if (!ok) return;
     }
-    if (!nameChanged && !images.signature && !images.paraf) return setErr("Belum ada yang diubah");
+    if (!nameChanged && !phoneChanged && !images.signature && !images.paraf) return setErr("Belum ada yang diubah");
     setBusy(true);
     const r = await fetch(`/api/admin/signers/${row.role}`, {
       method: "PUT", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...(nameChanged ? { name: n } : {}), ...images }),
+      body: JSON.stringify({ ...(nameChanged ? { name: n } : {}), ...(phoneChanged ? { phone } : {}), ...images }),
     });
     const j = await r.json().catch(() => ({ error: "Gagal menyimpan" }));
     setBusy(false);
@@ -135,6 +138,11 @@ function Editor({ row, onCancel, onSaved }: { row: Row; onCancel: () => void; on
       <Field label="Nama lengkap">
         <input type="text" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} />
       </Field>
+      {row.role === "checker" && (
+        <Field label={'Nomor WhatsApp admin (untuk tombol "Chat admin" di halaman karyawan)'}>
+          <input type="tel" inputMode="tel" value={phone} placeholder="0856 0945 9604" onChange={(e) => setPhone(e.target.value)} />
+        </Field>
+      )}
       {nameChanged && <p className="sub">Orang baru? Minta tanda tangannya di bawah{row.paraf ? ", juga parafnya" : ""}</p>}
       <div className="signer-grid">
         {kinds.map((k) => (

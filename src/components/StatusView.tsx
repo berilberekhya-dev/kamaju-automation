@@ -5,6 +5,8 @@ import { useSearchParams } from "next/navigation";
 import { discard, pending, send, type Entry } from "@/lib/outbox";
 import { cachedView, fetchView } from "@/lib/viewCache";
 import { StatusSkeleton } from "./Skeleton";
+import { CopyButton } from "./CopyButton";
+import { WhatsAppButton } from "./WhatsAppButton";
 
 interface View {
   code: string; type: "st" | "tum" | "deklarasi"; stCode?: string; status: string; nama: string; nrp: string; createdAt: string;
@@ -48,6 +50,7 @@ export function StatusView({ type, code }: { type: "st" | "tum" | "deklarasi"; c
           <div className="stack gap-1">
             <div className="sub">Kode dokumen</div>
             <div className="big">{code}</div>
+            <div><CopyButton text={code} /></div>
             <p>{queued.nama} · NRP {queued.nrp}</p>
           </div>
           {saving || !queued.error
@@ -72,7 +75,8 @@ export function StatusView({ type, code }: { type: "st" | "tum" | "deklarasi"; c
     <>
       {isNew && (
         <div className="notice">
-          <b>{title} terkirim.</b> Simpan kode di bawah ini — dipakai untuk cek status dan mengunduh PDF{type === "st" ? ", serta untuk membuat Tambahan Uang Muka (TUM) atau Deklarasi nanti" : ""}
+          <b>{title} terkirim.</b> <b>Simpan kode di bawah ini</b> (tekan &quot;Salin kode&quot;, lalu tempel di catatan atau chat Anda). Kode dipakai untuk cek status dan mengunduh PDF{type === "st" ? ", serta untuk membuat Tambahan Uang Muka (TUM) atau Deklarasi nanti" : ""}.
+          <div style={{ marginTop: 8 }}>Jika suatu saat lupa kode, hubungi admin: <WhatsAppButton className="btn sec sm" message={`Halo {admin}, saya lupa kode ${title} saya. Mohon dibantu cek. Nama saya: ${view.nama}, NRP: ${view.nrp}`} /></div>
         </div>
       )}
       <h1>{title}</h1>
@@ -81,6 +85,7 @@ export function StatusView({ type, code }: { type: "st" | "tum" | "deklarasi"; c
         <div className="stack gap-1">
           <div className="sub">Kode dokumen</div>
           <div className="big">{view.code}</div>
+          <div><CopyButton text={view.code} /></div>
           <p>{view.nama} · NRP {view.nrp}{view.stCode ? <> · untuk ST <Link href={`/st/${view.stCode}`}>{view.stCode}</Link></> : null}</p>
         </div>
         <span className={`badge ${tone}`}>{text}</span>

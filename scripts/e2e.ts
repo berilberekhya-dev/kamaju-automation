@@ -39,6 +39,9 @@ async function main() {
   ok(r.status === 201 && (await r.json()).code === mine, "ST keeps the client code");
   r = await post("/api/st", body);
   ok(r.status === 201 && (await r.json()).code === mine, "same submit again returns the same ST");
+  r = await api("/api/contact");
+  const ct = await r.json();
+  ok(r.ok && ct.phone === "6285609459604" && ct.name, "public contact = default admin number");
   r = await api(`/api/st/${st.code}/pdf`);
   ok(r.status === 403, "ST pdf blocked before approval");
   r = await post("/api/st", {

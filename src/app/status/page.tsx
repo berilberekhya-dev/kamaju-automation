@@ -2,6 +2,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Field } from "@/components/Field";
+import { WhatsAppButton } from "@/components/WhatsAppButton";
 
 export default function StatusLookup() {
   const router = useRouter();
@@ -24,6 +25,10 @@ export default function StatusLookup() {
         </Field>
         <button className="btn">Lihat status</button>
       </form>
+      <div className="notice">
+        <b>Lupa kode dokumen?</b> Hubungi admin, sebutkan nama dan NRP Anda, nanti dibantu dicek.
+        <div style={{ marginTop: 8 }}><WhatsAppButton message="Halo {admin}, saya lupa kode dokumen saya (Surat Tugas / TUM / Deklarasi). Mohon dibantu cek. Nama saya: , NRP: " /></div>
+      </div>
     </>
   );
 }
