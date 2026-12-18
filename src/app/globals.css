@@ -202,3 +202,29 @@ input[type="range"] { width: 100%; }
 .pdf-sk { background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 5% 6%; margin-top: 10px; overflow: hidden; }
 @keyframes sk-shine { to { background-position: -200% 0; } }
 @media (prefers-reduced-motion: reduce) { .sk { animation: none; } }
+
+/* step timeline: circles joined by a line */
+.tl { list-style: none; margin: 10px 0 14px; padding: 0; }
+.tl li { position: relative; display: flex; gap: 14px; padding-bottom: 20px; }
+.tl li:last-child { padding-bottom: 0; }
+.tl li:not(:last-child)::after { content: ""; position: absolute; left: 15px; top: 34px; bottom: 2px; width: 3px; border-radius: 2px; background: #d5d9de; }
+.tl li.tl-done:not(:last-child)::after { background: var(--ok); }
+.tl-dot { flex: none; width: 32px; height: 32px; border-radius: 50%; border: 2px solid #c3c8ce; background: #fff; display: grid; place-items: center; box-sizing: border-box; }
+.tl-dot svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.tl-done .tl-dot { border-color: var(--ok); background: #e8f5ee; color: var(--ok); }
+.tl-fail .tl-dot { border-color: var(--bad); background: #fdecea; color: var(--bad); }
+.tl-proc .tl-dot { border-color: #cfd3d8; border-top-color: var(--brand); animation: spin .8s linear infinite; }
+.tl-body { display: flex; flex-direction: column; gap: 2px; padding-top: 3px; min-width: 0; }
+.tl-body b { font-size: 1.02rem; }
+.tl-note { color: var(--muted); font-size: .9rem; }
+.tl-pending .tl-body b { color: var(--muted); font-weight: 600; }
+@media (prefers-reduced-motion: reduce) { .tl-proc .tl-dot { animation-duration: 2.5s; } }
+
+/* WhatsApp green */
+.btn.wa { background: #25d366; color: #fff; display: inline-flex; align-items: center; gap: 7px; }
+.btn.wa:hover { background: #1ebe5a; }
+.btn.wa svg { width: 18px; height: 18px; fill: currentColor; }
+
+/* save progress */
+.saving-warn { background: #fff7e0; border: 1px solid #f1d28a; color: #7a5200; border-radius: 10px; padding: 10px 12px; font-weight: 600; }
+.done-banner { background: #e8f5ee; border: 1px solid #b7e1c8; border-radius: 10px; padding: 10px 12px; }

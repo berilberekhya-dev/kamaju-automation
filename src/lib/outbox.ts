@@ -1,3 +1,4 @@
+import { celebrate } from "./celebrate";
 import { saveView } from "./viewCache";
 
 export type Kind = "st" | "tum" | "deklarasi";
@@ -47,6 +48,7 @@ export function send(code: string): Promise<string | null> {
           const j = await res.json().catch(() => ({}));
           if (j.view) saveView(code, j.view); // the status page opens from this, no second wait
           discard(code);
+          celebrate("Terkirim"); // only now: the server has confirmed it
           return null;
         }
         const j = await res.json().catch(() => ({}));

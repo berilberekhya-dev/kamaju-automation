@@ -5,6 +5,8 @@ import { rupiah } from "@/lib/clientImage";
 import { ask, type AskOptions } from "@/lib/ask";
 import { cachedRec, fetchRec, refreshRows } from "@/lib/adminCache";
 import { DetailSkeleton, PdfSkeleton } from "@/components/Skeleton";
+import { Timeline, type TimelineItem } from "@/components/Timeline";
+import { fmtWhen } from "@/lib/format";
 import { celebrate } from "@/lib/celebrate";
 import { PdfPreview } from "@/components/PdfPreview";
 
@@ -52,19 +54,24 @@ export function Detail({ code }: { code: string }) {
 
       <div className="card">
         <h2>Persetujuan</h2>
-        <ul className="steps">
-          <li className="done">Pelaksana tugas menandatangani</li>
-          {rec.chain.map((s: any, i: number) => {
+        <Timeline items={[
+          { title: "Pelaksana tugas menandatangani", note: `Ditandatangani ${fmtWhen(rec.createdAt)}`, state: "done" },
+          ...(() => {
             const lastDone = rec.chain.filter((x: any) => x.at).at(-1)?.step;
-            const proc = working && ((working.what === "approve" && working.step === s.step) || (working.what === "undo" && lastDone === s.step));
-            return (
-              <li key={s.step} className={proc ? "proc" : s.at ? "done" : ""}>
-                {s.label}
-                {proc ? ` — ${working!.what === "approve" ? "Diproses…" : "Dibatalkan…"}` : s.at ? ` — ${new Date(s.at).toLocaleString("id-ID", { timeZone: "Asia/Jakarta" })}` : ""}
-              </li>
-            );
-          })}
-        </ul>
+            let blocked = false;
+            return rec.chain.map((s: any): TimelineItem => {
+              if (working && ((working.what === "approve" && working.step === s.step) || (working.what === "undo" && lastDone === s.step))) {
+                blocked = true;
+                return { title: s.label, note: working.what === "approve" ? "Diproses…" : "Dibatalkan…", state: "proc" };
+              }
+              if (s.at) return { title: s.label, note: `Disetujui ${fmtWhen(s.at)}`, state: "done" };
+              const first = !blocked;
+              blocked = true;
+              if (first && rec.status === "REJECTED") return { title: s.label, note: "Ditolak", state: "fail" };
+              return { title: s.label, note: first ? "Menunggu persetujuan" : undefined, state: "pending" };
+            });
+          })(),
+        ]} />
         {working?.what === "reject" && <p className="sub proc-line"><span className="spin" /> Diproses…</p>}
         {rec.status === "REJECTED" && <p className="err">Ditolak: {rec.rejectNote}</p>}
         {rec.purgedAt && <p className="sub">Foto dan lampiran asli sudah dihapus otomatis (lebih dari 30 hari). PDF final tetap tersimpan</p>}

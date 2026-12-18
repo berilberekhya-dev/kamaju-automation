@@ -35,3 +35,12 @@ export function fmtNumber(n: number): string {
 export function todayJakarta(): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" }).format(new Date());
 }
+
+const DAY_ID = ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"];
+const MON_ID = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+/** 2026-12-08T08:30:00Z -> "Sel 8 Des, 15.30 WIB" (Jakarta time) */
+export function fmtWhen(iso: string): string {
+  const d = new Date(new Date(iso).getTime() + 7 * 3600_000); // read the UTC fields of a Jakarta-shifted date
+  const hh = String(d.getUTCHours()).padStart(2, "0"), mm = String(d.getUTCMinutes()).padStart(2, "0");
+  return `${DAY_ID[d.getUTCDay()]} ${d.getUTCDate()} ${MON_ID[d.getUTCMonth()]}, ${hh}.${mm} WIB`;
+}

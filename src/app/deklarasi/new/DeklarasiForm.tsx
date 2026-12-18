@@ -10,7 +10,6 @@ import { enqueue } from "@/lib/outbox";
 import { cachedView, fetchView } from "@/lib/viewCache";
 import { WhatsAppButton } from "@/components/WhatsAppButton";
 import { FormSkeleton } from "@/components/Skeleton";
-import { celebrate } from "@/lib/celebrate";
 import { blobToBase64, compressToJpeg, digits, rupiah } from "@/lib/clientImage";
 
 interface Prefill {
@@ -186,7 +185,6 @@ export function DeklarasiForm() {
       attachments: atts.map((a) => ({ fileId: a.fileId, name: a.name, mime: a.mime, line: a.line ? Number(a.line) : undefined })),
       signature: pad.current!.toDataUrl(),
     }, { nama: head.nama, nrp: head.nrp });
-    celebrate();
     router.replace(`/deklarasi/${code2}?new=1`);
   }
 

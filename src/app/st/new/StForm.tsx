@@ -12,7 +12,6 @@ import { enqueue } from "@/lib/outbox";
 import { cachedView, fetchView } from "@/lib/viewCache";
 import { WhatsAppButton } from "@/components/WhatsAppButton";
 import { FormSkeleton } from "@/components/Skeleton";
-import { celebrate } from "@/lib/celebrate";
 
 type Errors = Record<string, string>;
 
@@ -148,7 +147,6 @@ export function StForm({ mode = "st" }: { mode?: "st" | "tum" }) {
     // optimistic: save in the background, go to the status page at once
     const kind = isTum ? "tum" : "st";
     const code = enqueue(kind, { ...v, ...(isTum ? { stCode: loaded?.code } : {}), estimasi, signature: pad.current!.toDataUrl() }, { nama: v.nama, nrp: v.nrp });
-    celebrate();
     router.replace(`/${kind}/${code}?new=1`);
   }
 
